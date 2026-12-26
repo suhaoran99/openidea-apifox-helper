@@ -68,6 +68,11 @@ impl ApifoxHelper {
             Ok(dest) => (dest.base_url.clone(), dest.origin.clone(), String::new()),
             Err(err) => (String::new(), String::new(), err.to_string()),
         };
+        let project_id = host::setting_string("projectId").unwrap_or_default();
+        let project_id_error = apifox::validate_project_id(&project_id)
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default();
         Ok(serde_json::json!({
             "type": "state",
             "tokenSet": host::secret_is_set(apifox::TOKEN_SECRET),
@@ -75,7 +80,8 @@ impl ApifoxHelper {
             "destinationOrigin": destination_origin,
             "destinationError": destination_error,
             "boundOrigin": apifox::bound_origin().unwrap_or_default(),
-            "projectId": host::setting_string("projectId").unwrap_or_default(),
+            "projectId": project_id.trim(),
+            "projectIdError": project_id_error,
             "apiBaseUrl": host::setting_string("apiBaseUrl").unwrap_or_default(),
             "endpointOverwrite": host::setting_string("endpointOverwriteBehavior")
                 .unwrap_or_else(|| "AUTO_MERGE".into()),
@@ -154,15 +160,8 @@ impl ApifoxHelper {
         }))
     }
 
-    /// 选中的接口转 OpenAPI 后推到 Apifox；项目 ID 优先取消息里的，缺省回设置。
+    /// 选中的接口转 OpenAPI 后推到 Apifox；必须使用弹窗已确认且仍与设置一致的项目 ID。
     fn op_push(&self, request: &serde_json::Value, _ctx: &Invocation) -> Result<serde_json::Value, Error> {
-        let project_id = request
-            .get("projectId")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
-            .or_else(|| host::setting_string("projectId"))
-            .unwrap_or_default();
         let selected: HashSet<String> = request
             .get("keys")
             .and_then(|v| v.as_array())
@@ -175,8 +174,20 @@ impl ApifoxHelper {
         if selected.is_empty() {
             return Err("请先勾选要推送的接口".into());
         }
-        if project_id.trim().is_empty() {
-            return Err("请先选择 Apifox 项目".into());
+        let confirmed_project = apifox::validate_project_id(
+            request
+                .get("projectId")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+        )?;
+        let current_project = apifox::validate_project_id(
+            &host::setting_string("projectId").unwrap_or_default(),
+        )?;
+        if confirmed_project != current_project {
+            return Err(format!(
+                "Apifox 项目 ID 已变为 {current_project}，与界面确认的 {confirmed_project} 不一致；请核对弹窗后重试。"
+            )
+            .into());
         }
         let confirmed = request
             .get("destination")
@@ -192,7 +203,7 @@ impl ApifoxHelper {
             schema_overwrite: host::setting_string("schemaOverwriteBehavior")
                 .unwrap_or_else(|| "AUTO_MERGE".into()),
         };
-        let counters = apifox::import_openapi(&project_id, &doc, &opts)?;
+        let counters = apifox::import_openapi(&current_project, &doc, &opts)?;
         Ok(serde_json::json!({ "type": "pushResult", "counters": counters }))
     }
 
@@ -497,5 +508,126 @@ public class UserController {
         let (_, text) = &host.view_messages()[1];
         assert!(text.contains("尚未绑定"), "got {text}");
         assert!(host.requests().is_empty());
+    }
+
+    #[test]
+    fn state_reports_project_id_validation() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.set_setting("projectId", r#"" 12/34 ""#);
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state");
+        let (_, text) = &host.view_messages()[0];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["projectId"], "12/34");
+        assert!(payload["projectIdError"]
+            .as_str()
+            .unwrap()
+            .contains("单个路径段"));
+
+        host.set_setting("projectId", r#"" 123 ""#);
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state");
+        let (_, text) = &host.view_messages()[1];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["projectId"], "123");
+        assert_eq!(payload["projectIdError"], "");
+    }
+
+    #[test]
+    fn push_requires_confirmed_project_id_and_checks_current_setting() {
+        let host = openidea_plugin::mock::MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "secrets",
+            "net:api.apifox.com",
+        ]);
+        host.declare_secret(apifox::TOKEN_SECRET);
+        host.set_secret(apifox::TOKEN_SECRET, "abc123");
+        host.set_setting("projectId", r#""22""#);
+        host.set_setting("apiBaseUrl", r#""https://api.apifox.com""#);
+        apifox::bind_current("https://api.apifox.com").unwrap();
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+
+        let messages = [
+            r#"{"op":"push","keys":["k1"],"destination":"https://api.apifox.com"}"#,
+            r#"{"op":"push","keys":["k1"],"projectId":"11","destination":"https://api.apifox.com"}"#,
+            r#"{"op":"push","keys":["k1"],"projectId":"../22","destination":"https://api.apifox.com"}"#,
+        ];
+        for (index, message) in messages.iter().enumerate() {
+            plugin
+                .handle_dialog_message(message, &ctx)
+                .expect("push handled");
+            let (_, text) = &host.view_messages()[index];
+            let expected = ["请先选择 Apifox 项目", "项目 ID 已变为 22", "项目 ID 无效"][index];
+            assert!(text.contains(expected), "got {text}");
+        }
+        assert!(host.requests().is_empty());
+    }
+
+    #[test]
+    fn push_uses_the_confirmed_current_project_id() {
+        let host = openidea_plugin::mock::MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "secrets",
+            "net:api.apifox.com",
+        ]);
+        host.declare_secret(apifox::TOKEN_SECRET);
+        host.set_secret(apifox::TOKEN_SECRET, "abc123");
+        host.set_setting("projectId", r#""42""#);
+        host.set_setting("apiBaseUrl", r#""https://api.apifox.com""#);
+        apifox::bind_current("https://api.apifox.com").unwrap();
+        host.add_file(
+            "src/UserController.java",
+            r#"
+package com.acme;
+@RestController
+@RequestMapping("/api/user")
+public class UserController {
+    /** 查询用户详情 */
+    @GetMapping("/{id}")
+    public String get(@PathVariable Long id) { return ""; }
+}
+"#,
+        );
+        host.on_fetch(|_| {
+            Ok(openidea_plugin::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: br#"{"data":{"createdEndpoints":1}}"#.to_vec(),
+            })
+        });
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        plugin
+            .handle_dialog_message(r#"{"op":"scan"}"#, &ctx)
+            .expect("scan");
+        let (_, scan_text) = &host.view_messages()[0];
+        let scan: serde_json::Value = serde_json::from_str(scan_text).unwrap();
+        let key = scan["items"][0]["key"].as_str().expect("key").to_string();
+
+        plugin
+            .handle_dialog_message(
+                &serde_json::json!({
+                    "op":"push", "projectId":"42", "keys":[key],
+                    "destination":"https://api.apifox.com"
+                })
+                .to_string(),
+                &ctx,
+            )
+            .expect("push handled");
+        let (_, text) = &host.view_messages()[1];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["type"], "pushResult", "got {text}");
+        assert_eq!(host.requests().len(), 1);
+        assert_eq!(
+            host.requests()[0].url,
+            "https://api.apifox.com/v1/projects/42/import-openapi"
+        );
     }
 }

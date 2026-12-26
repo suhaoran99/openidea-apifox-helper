@@ -37,6 +37,11 @@
     font-family: var(--openidea-font-mono, ui-monospace, monospace);
     color: var(--openidea-fg, #d4d4d4); overflow-wrap: anywhere;
   }
+  .dest .project {
+    font-family: var(--openidea-font-mono, ui-monospace, monospace);
+    color: var(--openidea-fg, #d4d4d4); overflow-wrap: anywhere;
+  }
+  .dest .project.err { color: var(--openidea-danger, #f85149); }
   .dest .dest-note { color: var(--openidea-fg-muted, #9da0a8); }
   .dest.warn .dest-note, .dest.err .dest-note { color: var(--openidea-danger, #f85149); }
   .dest button {
@@ -115,6 +120,7 @@
   <div class="dest" id="dest" hidden>
     <span>推送目标</span>
     <span class="url" id="destUrl"></span>
+    <span class="project" id="destProject"></span>
     <span class="dest-note" id="destNote"></span>
     <button id="bind" type="button" hidden></button>
   </div>
@@ -135,7 +141,7 @@ const $ = id => document.getElementById(id);
 const state = {
   apis: [], controllers: {}, q: "", pushed: false, busy: false, binding: false, scanned: false,
   tokenSet: false, destination: "", destinationOrigin: "", destinationError: "",
-  boundOrigin: "", apiBaseUrl: "",
+  projectId: "", projectIdError: "", boundOrigin: "", apiBaseUrl: "",
 };
 
 function escapeHtml(v) {
@@ -277,13 +283,16 @@ function wireEvents(list) {
 /* ---------- 消息处理 ---------- */
 
 function pushReady() {
-  return !state.destinationError && !!state.destination && state.tokenSet &&
+  return !state.destinationError && !!state.destination &&
+    !state.projectIdError && !!state.projectId && state.tokenSet &&
     !!state.boundOrigin && state.boundOrigin === state.destinationOrigin;
 }
 
 function pushBlockReason() {
   if (state.destinationError) return "开放 API 地址无效，请到推送设置修正";
   if (!state.destination) return "未确认推送目标";
+  if (state.projectIdError) return state.projectIdError;
+  if (!state.projectId) return "请先选择 Apifox 项目";
   if (!state.tokenSet) return "请先在推送设置中配置令牌";
   if (!state.boundOrigin) return "请先将令牌绑定到当前推送地址";
   if (state.boundOrigin !== state.destinationOrigin) {
@@ -293,20 +302,26 @@ function pushBlockReason() {
 }
 
 function renderDestination() {
-  const dest = $("dest"), url = $("destUrl"), note = $("destNote"), bind = $("bind");
+  const dest = $("dest"), url = $("destUrl"), project = $("destProject");
+  const note = $("destNote"), bind = $("bind");
   dest.hidden = false;
-  dest.classList.toggle("err", !!state.destinationError);
-  dest.classList.toggle("warn", !state.destinationError && state.tokenSet &&
+  const hasError = !!state.destinationError || !!state.projectIdError;
+  dest.classList.toggle("err", hasError);
+  dest.classList.toggle("warn", !hasError && state.tokenSet &&
     !!state.boundOrigin && state.boundOrigin !== state.destinationOrigin);
   url.textContent = state.destinationError
     ? (state.apiBaseUrl || "（未配置）")
     : state.destination;
   url.title = url.textContent;
+  project.textContent = state.projectId ? `项目 ID：${state.projectId}` : "项目 ID：未配置";
+  project.classList.toggle("err", !!state.projectIdError);
   bind.hidden = true;
   bind.disabled = false;
   bind.textContent = "";
   if (state.destinationError) {
     note.textContent = `地址无效：${state.destinationError}`;
+  } else if (state.projectIdError) {
+    note.textContent = state.projectIdError;
   } else if (!state.tokenSet) {
     note.textContent = "未配置令牌，请到推送设置填写";
   } else if (!state.boundOrigin) {
@@ -330,6 +345,8 @@ function applyState(payload) {
   state.destinationError = payload.destinationError || "";
   state.boundOrigin = payload.boundOrigin || "";
   state.apiBaseUrl = payload.apiBaseUrl || "";
+  state.projectId = payload.projectId || "";
+  state.projectIdError = payload.projectIdError || "";
   renderDestination();
 }
 
@@ -431,8 +448,8 @@ function doPush() {
   const reason = pushBlockReason();
   if (reason) { setStatus(reason, "err"); return; }
   busy(true);
-  setStatus(`正在推送到 ${state.destination}…`);
-  send({ op: "push", keys, destination: state.destination });
+  setStatus(`正在推送到 ${state.destination}（项目 ${state.projectId}）…`);
+  send({ op: "push", keys, destination: state.destination, projectId: state.projectId });
 }
 
 function bindToken() {

@@ -3,7 +3,7 @@
     "projectId": {
       "type": "string",
       "title": "Apifox 项目 ID",
-      "description": "Apifox 项目设置 → 基本设置里查看；弹窗里选择项目后会自动记住",
+      "description": "Apifox 项目设置 → 基本设置里查看；推送前弹窗会显示并确认此 ID，项目 ID 变化后需要核对弹窗",
       "default": ""
     },
     "apiBaseUrl": {

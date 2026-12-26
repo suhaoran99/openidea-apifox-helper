@@ -156,6 +156,26 @@ fn parse_port_tail(tail: &str) -> Result<Option<u16>, &'static str> {
     Ok(Some(port))
 }
 
+/// 校验并规范化 Apifox 项目 ID：只允许单个 URL 路径段，避免改写请求路径。
+pub fn validate_project_id(raw: &str) -> Result<String, Error> {
+    let id = raw.trim();
+    if id.is_empty() {
+        return Err("请先选择 Apifox 项目".into());
+    }
+    if id == "."
+        || id == ".."
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(format!(
+            "Apifox 项目 ID 无效（{id}）：必须是单个路径段，仅允许字母、数字、-、_、.",
+        )
+        .into());
+    }
+    Ok(id.to_string())
+}
+
 /// 当前生效的推送目标（`apiBaseUrl` 全局设置可能被项目 `This project` 设置覆盖）。
 pub fn base_destination() -> Result<Destination, Error> {
     parse_destination(&host::setting_string("apiBaseUrl").unwrap_or_default())
@@ -294,9 +314,7 @@ pub fn import_openapi(
     doc: &serde_json::Value,
     opts: &ImportOptions,
 ) -> Result<serde_json::Value, Error> {
-    if project_id.trim().is_empty() {
-        return Err("请先选择 Apifox 项目".into());
-    }
+    let project_id = validate_project_id(project_id)?;
     let payload = serde_json::json!({
         "input": doc.to_string(),
         "options": {
@@ -307,7 +325,7 @@ pub fn import_openapi(
     });
     let resp = request(
         "POST",
-        &format!("/v1/projects/{}/import-openapi", project_id.trim()),
+        &format!("/v1/projects/{project_id}/import-openapi"),
         Some(payload.to_string()),
     )?;
     let text = resp.text();
@@ -364,6 +382,31 @@ mod tests {
             "not a url",
         ] {
             assert!(parse_destination(raw).is_err(), "should reject {raw}");
+        }
+    }
+
+    #[test]
+    fn project_id_must_be_single_path_segment() {
+        assert_eq!(validate_project_id(" 123 ").unwrap(), "123");
+        assert_eq!(
+            validate_project_id("project-1_v2.0").unwrap(),
+            "project-1_v2.0"
+        );
+        for raw in [
+            "",
+            " ",
+            ".",
+            "..",
+            "../2",
+            "1/2",
+            "1\\2",
+            "1?x",
+            "1#x",
+            "1%2F2",
+            "1 2",
+            "1\n2",
+        ] {
+            assert!(validate_project_id(raw).is_err(), "should reject {raw:?}");
         }
     }
 
