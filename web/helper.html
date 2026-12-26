@@ -37,11 +37,119 @@
     font-family: var(--openidea-font-mono, ui-monospace, monospace);
     color: var(--openidea-fg, #d4d4d4); overflow-wrap: anywhere;
   }
-  .dest .project {
-    font-family: var(--openidea-font-mono, ui-monospace, monospace);
-    color: var(--openidea-fg, #d4d4d4); overflow-wrap: anywhere;
+  .dest .project { display: inline-flex; align-items: center; gap: 6px; }
+  .dest .project .name { color: var(--openidea-fg, #d4d4d4); }
+  .dest a { cursor: pointer; user-select: none; }
+
+  /* 第二步：选择 Apifox 项目（参照官方插件的项目选择弹窗） */
+  .picker {
+    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    background: var(--openidea-bg, #1e1f22);
   }
-  .dest .project.err { color: var(--openidea-danger, #f85149); }
+  .picker[hidden] { display: none; }
+  .picker .head {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px;
+    color: var(--openidea-fg-muted, #9da0a8);
+  }
+  .picker .head .title { flex: 1; color: var(--openidea-fg, #d4d4d4); font-size: 15px; }
+  .picker .body { flex: 1; min-height: 0; display: flex; }
+  .picker .left {
+    flex: 0 0 36%; min-width: 220px; display: flex; flex-direction: column; min-height: 0;
+    padding: 0 0 0 12px;
+  }
+  .picker .search { flex: none; padding: 4px 10px 6px 0; }
+  .picker .search input {
+    width: 100%; padding: 6px 10px; font: inherit;
+    color: inherit; background: var(--openidea-bg-input, #2b2d30);
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 5px;
+  }
+  .picker .search input:focus {
+    outline: none; border-color: var(--openidea-focus-ring, #3574f0);
+    box-shadow: 0 0 0 1px var(--openidea-focus-ring, #3574f0);
+  }
+  .picker .tree {
+    flex: 1; min-height: 0; overflow: auto; margin: 0 10px 10px 0;
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 6px;
+    padding: 4px;
+  }
+  .picker .node {
+    display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px;
+    font-size: 14px; cursor: pointer; user-select: none; white-space: nowrap;
+  }
+  .picker .node:hover { background: var(--openidea-bg-input, #2b2d30); }
+  .picker .node.team { color: var(--openidea-fg, #d4d4d4); }
+  .picker .node.proj { padding-left: 28px; }
+  .picker .node.sel { background: color-mix(in srgb, var(--openidea-accent, #3574f0) 28%, transparent); }
+  .picker .node .caret { width: 12px; display: inline-block; color: var(--openidea-fg-muted, #9da0a8); }
+  .picker .node svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
+  .picker .right {
+    flex: 1; min-width: 0; margin: 0 12px 10px; padding: 12px;
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 6px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--openidea-fg-muted, #9da0a8); gap: 8px; text-align: center;
+  }
+  .picker .right svg { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+  .picker .right.detail { align-items: flex-start; text-align: left; font-size: 14px; }
+  .picker .right.detail b { color: var(--openidea-fg, #d4d4d4); font-size: 16px; }
+  .picker .right.detail code {
+    font-family: var(--openidea-font-mono, ui-monospace, monospace);
+    color: var(--openidea-fg-muted, #9da0a8);
+  }
+  .picker .right input {
+    width: 240px; max-width: 100%; padding: 6px 10px; font: inherit;
+    color: var(--openidea-fg, #d4d4d4); background: var(--openidea-bg-input, #2b2d30);
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 5px;
+  }
+  .picker .right input:focus {
+    outline: none; border-color: var(--openidea-focus-ring, #3574f0);
+    box-shadow: 0 0 0 1px var(--openidea-focus-ring, #3574f0);
+  }
+  .picker .right a { align-self: center; font-size: 13px; }
+  .picker .foot { padding-top: 8px; }
+
+  /* 推送结果：是否成功 + 新增/更新/忽略/失败计数 */
+  .result {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    background: var(--openidea-bg, #1e1f22);
+  }
+  .result[hidden] { display: none; }
+  .result .head { flex: none; padding: 12px 14px 6px; font-size: 16px; font-weight: 600; }
+  .result .body {
+    flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 12px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .result .verdict { display: flex; flex-direction: column; gap: 4px; }
+  .result .verdict .line { font-size: 17px; font-weight: 600; }
+  .result .verdict.ok .line { color: var(--openidea-success, #3fb950); }
+  .result .verdict.warn .line { color: #d29922; }
+  .result .verdict.err .line { color: var(--openidea-danger, #f85149); }
+  .result .verdict .sub {
+    font-size: 13px; color: var(--openidea-fg-muted, #9da0a8); overflow-wrap: anywhere;
+  }
+  .result .proj {
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 6px; padding: 10px 12px;
+  }
+  .result .proj .name {
+    font-size: 14px; font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere;
+  }
+  .result .proj .name .tag { font-size: 12px; font-weight: 500; margin-left: 6px; }
+  .result .proj .name .tag.ok { color: var(--openidea-success, #3fb950); }
+  .result .proj .name .tag.warn { color: #d29922; }
+  .result .proj .name .tag.err { color: var(--openidea-danger, #f85149); }
+  .result table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .result th, .result td { padding: 5px 8px; text-align: right; white-space: nowrap; }
+  .result th:first-child, .result td:first-child { text-align: left; }
+  .result th { color: var(--openidea-fg-muted, #9da0a8); font-weight: 500; }
+  .result tr + tr td { border-top: 1px solid var(--openidea-border, #393b40); }
+  .result td.n { font-variant-numeric: tabular-nums; }
+  .result td.pos { color: var(--openidea-success, #3fb950); font-weight: 600; }
+  .result td.neg { color: var(--openidea-danger, #f85149); font-weight: 600; }
+  .result td.zero { color: var(--openidea-fg-muted, #9da0a8); }
+  .result .errs {
+    margin: 8px 0 0; padding-left: 18px; font-size: 13px;
+    color: var(--openidea-danger, #f85149); overflow-wrap: anywhere;
+  }
+
   .dest .dest-note { color: var(--openidea-fg-muted, #9da0a8); }
   .dest.warn .dest-note, .dest.err .dest-note { color: var(--openidea-danger, #f85149); }
   .dest button {
@@ -90,6 +198,8 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .foot .status.err { color: var(--openidea-danger, #f85149); }
   .foot .status.ok { color: var(--openidea-success, #3fb950); }
+  .foot .statusslot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .foot .statusslot .status { flex: 0 1 auto; }
   .foot button {
     padding: 5px 16px; font: inherit; cursor: pointer;
     color: inherit; background: var(--openidea-bg-input, #2b2d30);
@@ -100,6 +210,18 @@
     background: var(--openidea-accent, #3574f0);
   }
   .foot button:disabled { opacity: .5; cursor: default; }
+  .foot button.clear-x {
+    flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%;
+    font-size: 12px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .foot button.clear-x[hidden] { display: none; }
+  .dest button.clear-x {
+    flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; margin-left: 4px;
+    font-size: 12px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+    color: inherit; cursor: pointer; background: transparent;
+    border: 1px solid var(--openidea-border, #393b40);
+  }
+  .dest button.clear-x[hidden] { display: none; }
 
   .gear {
     flex: none; font-size: 13px; color: var(--openidea-fg-muted, #9da0a8);
@@ -120,16 +242,45 @@
   <div class="dest" id="dest" hidden>
     <span>推送目标</span>
     <span class="url" id="destUrl"></span>
-    <span class="project" id="destProject"></span>
+    <span class="project">项目 <span class="name" id="projectText">未选择</span><button id="projectClear" type="button" class="clear-x" title="清除当前项目的 Apifox 项目选择" aria-label="清除当前项目的 Apifox 项目选择" hidden>×</button></span>
+    <a id="pickProject" hidden>更换</a>
     <span class="dest-note" id="destNote"></span>
     <button id="bind" type="button" hidden></button>
   </div>
+  <div class="picker" id="picker" hidden>
+    <div class="head">
+      <span class="title">选择 Apifox 项目:</span>
+      <a id="pickerRefresh">刷新</a>
+    </div>
+    <div class="body">
+      <div class="left">
+        <div class="search"><input id="pickerSearch" type="text" placeholder="搜索项目" spellcheck="false" autocomplete="off"></div>
+        <div class="tree" id="pickerTree"></div>
+      </div>
+      <div class="right" id="pickerRight"></div>
+    </div>
+    <div class="foot">
+      <span class="status" id="pickerStatus"></span>
+      <button id="pickerCancel" type="button">Cancel</button>
+      <button id="pickerOk" type="button" class="primary" disabled>推送</button>
+    </div>
+  </div>
+  <div class="result" id="result" hidden>
+    <div class="head">推送结果</div>
+    <div class="body" id="resultBody"></div>
+    <div class="foot">
+      <span class="status" id="resultStatus"></span>
+      <button id="resultClose" type="button" class="primary">关闭</button>
+    </div>
+  </div>
   <div class="list" id="list"><div class="empty">正在扫描当前项目…</div></div>
   <div class="gear">
-    <a id="settings">推送设置（令牌 / 项目 / 冲突策略）…</a>
+    <a id="settings">设置（令牌 / 项目 / 推送策略）…</a>
   </div>
   <div class="foot">
-    <span class="status" id="status"></span>
+    <span class="statusslot">
+      <span class="status" id="status"></span>
+    </span>
     <button id="cancel">Cancel</button>
     <button id="ok" class="primary">OK</button>
   </div>
@@ -141,7 +292,11 @@ const $ = id => document.getElementById(id);
 const state = {
   apis: [], controllers: {}, q: "", pushed: false, busy: false, binding: false, scanned: false,
   tokenSet: false, destination: "", destinationOrigin: "", destinationError: "",
-  projectId: "", projectIdError: "", boundOrigin: "", apiBaseUrl: "",
+  projectId: "", projectIdError: "", boundOrigin: "",
+  projectName: "", projectIdSource: "",
+  teams: [], projects: [], projectsError: "", loadingProjects: false, teamsError: "",
+  pickerOpen: false, pickerQuery: "", pickerChoice: "", pickerManual: false, pendingPush: false,
+  pickerNotice: "",
 };
 
 function escapeHtml(v) {
@@ -162,7 +317,8 @@ function close() {
 
 function updateActions() {
   $("ok").disabled =
-    state.busy || state.binding || state.pushed || checkedCount() === 0 || !pushReady();
+    state.busy || state.binding || state.pushed || checkedCount() === 0 || !pickerReady();
+  $("pickerOk").disabled = state.busy || !state.pickerChoice;
   const bind = $("bind");
   if (!bind.hidden) {
     bind.disabled = state.binding || state.busy || !state.tokenSet ||
@@ -282,18 +438,28 @@ function wireEvents(list) {
 
 /* ---------- 消息处理 ---------- */
 
-function pushReady() {
-  return !state.destinationError && !!state.destination &&
-    !state.projectIdError && !!state.projectId && state.tokenSet &&
-    !!state.boundOrigin && state.boundOrigin === state.destinationOrigin;
+// 令牌已绑定到当前推送目标时，才允许向它发项目列表请求。
+function listEligible() {
+  return !state.destinationError && !!state.destinationOrigin &&
+    state.tokenSet && !!state.boundOrigin &&
+    state.boundOrigin === state.destinationOrigin;
 }
 
-function pushBlockReason() {
-  if (state.destinationError) return "开放 API 地址无效，请到推送设置修正";
+// 选项目之前要满足的条件（不含项目本身）；返回阻塞原因。
+function pickerReady() {
+  return pushBlockReason(true) === "";
+}
+
+function pushReady() {
+  return pushBlockReason() === "";
+}
+
+function pushBlockReason(beforeProject) {
+  if (state.destinationError) return "推送地址未确认，请重新打开弹窗";
   if (!state.destination) return "未确认推送目标";
   if (state.projectIdError) return state.projectIdError;
-  if (!state.projectId) return "请先选择 Apifox 项目";
-  if (!state.tokenSet) return "请先在推送设置中配置令牌";
+  if (!state.projectId && !beforeProject) return "请先选择 Apifox 项目";
+  if (!state.tokenSet) return "请先在设置中配置令牌";
   if (!state.boundOrigin) return "请先将令牌绑定到当前推送地址";
   if (state.boundOrigin !== state.destinationOrigin) {
     return `令牌已绑定到 ${state.boundOrigin}，请先改绑到当前推送地址`;
@@ -302,52 +468,207 @@ function pushBlockReason() {
 }
 
 function renderDestination() {
-  const dest = $("dest"), url = $("destUrl"), project = $("destProject");
+  const dest = $("dest"), url = $("destUrl");
   const note = $("destNote"), bind = $("bind");
   dest.hidden = false;
   const hasError = !!state.destinationError || !!state.projectIdError;
   dest.classList.toggle("err", hasError);
   dest.classList.toggle("warn", !hasError && state.tokenSet &&
     !!state.boundOrigin && state.boundOrigin !== state.destinationOrigin);
-  url.textContent = state.destinationError
-    ? (state.apiBaseUrl || "（未配置）")
-    : state.destination;
+  url.textContent = state.destination;
   url.title = url.textContent;
-  project.textContent = state.projectId ? `项目 ID：${state.projectId}` : "项目 ID：未配置";
-  project.classList.toggle("err", !!state.projectIdError);
   bind.hidden = true;
   bind.disabled = false;
   bind.textContent = "";
+  const name = $("projectText");
+  name.textContent = state.projectId
+    ? (state.projectName ? `${state.projectName}（${state.projectId}）` : state.projectId)
+    : "未选择（点「OK」后再选）";
+  $("projectClear").hidden = !state.projectId;
+  $("projectClear").disabled = state.busy || state.binding;
+  $("pickProject").hidden = !state.projectId;
+  let noteText = "";
   if (state.destinationError) {
-    note.textContent = `地址无效：${state.destinationError}`;
+    noteText = `地址无效：${state.destinationError}`;
   } else if (state.projectIdError) {
-    note.textContent = state.projectIdError;
+    noteText = state.projectIdError;
   } else if (!state.tokenSet) {
-    note.textContent = "未配置令牌，请到推送设置填写";
+    noteText = "未配置令牌，请到设置填写";
   } else if (!state.boundOrigin) {
-    note.textContent = "令牌尚未绑定，暂不能推送";
+    noteText = "令牌尚未绑定，暂不能推送";
     bind.hidden = false;
     bind.textContent = state.binding ? "绑定中…" : "绑定令牌到此地址";
   } else if (state.boundOrigin !== state.destinationOrigin) {
-    note.textContent = `令牌已绑定到 ${state.boundOrigin}，推送已停用`;
+    noteText = `令牌已绑定到 ${state.boundOrigin}，推送已停用`;
     bind.hidden = false;
     bind.textContent = state.binding ? "绑定中…" : "改绑令牌到新地址";
+  } else if (!state.projectId) {
+    noteText = "点「OK」后选择要推送的 Apifox 项目";
   } else {
-    note.textContent = "令牌已绑定";
+    noteText = "令牌已绑定";
   }
+  note.textContent = noteText;
   updateActions();
 }
 
 function applyState(payload) {
+  const prevOrigin = state.destinationOrigin || "";
+  const prevBound = state.boundOrigin || "";
   state.tokenSet = !!payload.tokenSet;
   state.destination = payload.destination || "";
   state.destinationOrigin = payload.destinationOrigin || "";
   state.destinationError = payload.destinationError || "";
   state.boundOrigin = payload.boundOrigin || "";
-  state.apiBaseUrl = payload.apiBaseUrl || "";
   state.projectId = payload.projectId || "";
+  state.projectName = payload.projectName || "";
+  state.projectIdSource = payload.projectIdSource || "";
   state.projectIdError = payload.projectIdError || "";
+  if (prevOrigin !== state.destinationOrigin || prevBound !== state.boundOrigin) {
+    // 推送目标（或绑定）变了，旧目标的项目列表已失效：清空并允许重新拉取。
+    state.teams = [];
+    state.projects = [];
+    state.projectsError = "";
+    state.teamsError = "";
+  }
   renderDestination();
+  if (state.pickerOpen) renderPicker();
+  // 在选择器里选好项目回来：接着推送。
+  if (state.pendingPush && state.projectId && !state.projectIdError) {
+    state.pendingPush = false;
+    closePicker();
+    doPush();
+  }
+}
+
+/* ---------- 第二步：选择 Apifox 项目 ---------- */
+
+function fetchTeamsAndProjects() {
+  if (state.loadingProjects || !listEligible()) return;
+  state.loadingProjects = true;
+  state.projectsError = "";
+  state.teamsError = "";
+  state.pickerNotice = "";
+  send({ op: "listTeams" });
+  send({ op: "listProjects" });
+  renderPicker();
+}
+
+const ICONS = {
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  team: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.5-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.2"/><path d="M17 13.5c2.5 0 4.5 1.6 4.5 4"/></svg>',
+};
+
+// pushAfter：从 OK 进入选项目时要接着推送；只想更换/查看项目时为 false。
+function openPicker(pushAfter) {
+  state.pickerOpen = true;
+  state.pickerQuery = "";
+  state.pickerChoice = state.projectId || "";
+  state.pickerManual = false;
+  state.pickerNotice = "";
+  state.pendingPush = !!pushAfter;
+  $("picker").hidden = false;
+  $("pickerSearch").value = "";
+  renderPicker();
+  fetchTeamsAndProjects();
+  $("pickerSearch").focus();
+}
+
+function closePicker() {
+  state.pickerOpen = false;
+  state.pendingPush = false;
+  $("picker").hidden = true;
+  updateActions();
+}
+
+function renderPicker() {
+  const tree = $("pickerTree"), right = $("pickerRight"), status = $("pickerStatus");
+  const q = state.pickerQuery.trim().toLowerCase();
+  const projects = state.projects.filter(p => !q || p.name.toLowerCase().includes(q) || p.id.includes(q));
+  const byTeam = new Map();
+  for (const p of projects) {
+    const key = p.teamId || "";
+    if (!byTeam.has(key)) byTeam.set(key, []);
+    byTeam.get(key).push(p);
+  }
+  // 搜索时项目按名称/ID 过滤；团队名命中则显示其全部项目。
+  const teamName = id => (state.teams.find(t => t.id === id) || {}).name || "";
+  const rows = [];
+  for (const [tid, items] of byTeam) {
+    const known = !!teamName(tid);
+    rows.push({ kind: "team", id: tid, name: known ? teamName(tid) : (tid ? `团队 ${tid}` : "未分组项目"), items });
+  }
+  for (const t of state.teams) {
+    if (!byTeam.has(t.id) && q && t.name.toLowerCase().includes(q)) {
+      rows.push({ kind: "team", id: t.id, name: t.name, items: state.projects.filter(p => p.teamId === t.id) });
+    }
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  if (state.loadingProjects && !state.projects.length) {
+    tree.innerHTML = '<div class="empty">正在获取项目列表…</div>';
+  } else if (!rows.length) {
+    tree.innerHTML = `<div class="empty">${state.projects.length ? "没有匹配的项目" : (state.projectsError ? "项目列表获取失败" : "账号下没有可见的 Apifox 项目")}</div>`;
+  } else {
+    let html = "";
+    for (const r of rows) {
+      html += `<div class="node team" data-team="${escapeHtml(r.id)}"><span class="caret">▾</span>${ICONS.team}<span class="lbl">${escapeHtml(r.name)}</span></div>`;
+      for (const p of r.items) {
+        const sel = p.id === state.pickerChoice ? " sel" : "";
+        html += `<div class="node proj${sel}" data-id="${escapeHtml(p.id)}">${ICONS.folder}<span class="lbl">${escapeHtml(p.name)}</span></div>`;
+      }
+    }
+    tree.innerHTML = html;
+  }
+  // 右侧：未选时占位；选中显示详情；拉不到列表时可手动填 ID。
+  const chosen = state.projects.find(p => p.id === state.pickerChoice);
+  if (state.pickerManual) {
+    right.className = "right detail";
+    right.innerHTML = `<div><b>手动填写项目 ID</b></div>
+      <input id="pickerIdInput" type="text" placeholder="Apifox 项目 ID" spellcheck="false" autocomplete="off" value="${escapeHtml(state.pickerChoice)}">
+      <a id="pickerUseList">改用列表</a>`;
+    const input = $("pickerIdInput");
+    input.addEventListener("input", () => { state.pickerChoice = input.value.trim(); $("pickerOk").disabled = !state.pickerChoice; });
+    input.addEventListener("keydown", ev => { if (ev.key === "Enter") confirmPicker(); });
+    $("pickerUseList").addEventListener("click", () => { state.pickerManual = false; state.pickerChoice = ""; renderPicker(); });
+  } else if (chosen) {
+    right.className = "right detail";
+    right.innerHTML = `<div><b>${escapeHtml(chosen.name)}</b></div>
+      <div>项目 ID：<code>${escapeHtml(chosen.id)}</code></div>
+      <div>团队：${escapeHtml(teamName(chosen.teamId) || "—")}</div>
+      <div class="muted">点「推送」把已勾选的接口同步到这个项目；之后会记住，可点项目旁的「更换」调整，或在选完后的成功提示旁点 × 清除选择。</div>`;
+  } else {
+    right.className = "right";
+    right.innerHTML = `${ICONS.folder}<div>请在左侧选择 Apifox 项目</div>${listEligible() && !state.loadingProjects ? '<a id="pickerManual">手动填写项目 ID</a>' : ""}`;
+    const manual = $("pickerManual");
+    if (manual) manual.addEventListener("click", () => { state.pickerManual = true; renderPicker(); });
+  }
+  const err = state.projectsError || state.teamsError;
+  status.textContent = state.loadingProjects ? "正在获取项目列表…"
+    : err ? `项目列表获取失败：${err}，可点「刷新」重试` : state.pickerNotice;
+  $("pickerOk").textContent = state.pendingPush ? "推送" : "选择";
+  updateActions();
+}
+
+function confirmPicker() {
+  if (!state.pickerChoice || state.busy) return;
+  const picked = state.projects.find(p => p.id === state.pickerChoice);
+  state.pickerNotice = "";
+  const afterPush = state.pendingPush;
+  if (afterPush) {
+    busy(true);
+    setStatus(`正在切换到项目 ${picked ? picked.name : state.pickerChoice}…`);
+  }
+  send({ op: "selectProject", id: state.pickerChoice, name: picked ? picked.name : "" });
+  if (!afterPush) {
+    closePicker();
+    setStatus(`已选择项目 ${picked ? picked.name : state.pickerChoice}`, "ok");
+  }
+}
+
+// 清除当前 IDE 项目的 Apifox 项目选择：清掉后可重新选，推送需要先选项目。
+function clearProjectSelection() {
+  if (state.busy || state.binding || !state.projectId) return;
+  send({ op: "selectProject", id: "", name: "" });
+  setStatus("已清除当前项目的 Apifox 项目选择", "ok");
 }
 
 function applyScan(payload) {
@@ -372,19 +693,96 @@ function applyScan(payload) {
   else if (payload.jarClasses) setStatus(`提示：${payload.jarClasses} 个模型来自依赖 Jar，DTO 字段可能不全`);
 }
 
+const RESULT_VERDICTS = {
+  success: { cls: "ok", line: "推送成功" },
+  unchanged: { cls: "ok", line: "上传成功，没有新增或更新" },
+  partial: { cls: "warn", line: "部分失败" },
+  failed: { cls: "err", line: "推送失败" },
+};
+const PROJECT_OUTCOMES = { success: "成功", unchanged: "无变更", partial: "部分失败", failed: "失败" };
+
+function sumField(rows, field) {
+  return (rows || []).reduce((n, row) => n + (Number(row[field]) || 0), 0);
+}
+
+function errorList(errors) {
+  return `<ul class="errs">${errors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul>`;
+}
+
+function tallyTable(rows) {
+  const cell = (row, field, cls) => {
+    const v = Number(row[field]) || 0;
+    return `<td class="n ${v === 0 ? "zero" : cls}">${v}</td>`;
+  };
+  const body = rows.map(row => `<tr><td>${escapeHtml(row.label || row.kind)}</td>` +
+    `${cell(row, "created", "pos")}${cell(row, "updated", "pos")}` +
+    `${cell(row, "ignored", "zero")}${cell(row, "failed", "neg")}</tr>`).join("");
+  return `<table><tr><th>类型</th><th>新增</th><th>更新</th><th>忽略</th><th>失败</th></tr>${body}</table>`;
+}
+
+function resultSubtitle(outcome, t) {
+  if (outcome === "failed") return t.errors[0] || "Apifox 没有导入任何内容";
+  if (outcome === "unchanged") {
+    return t.ignored > 0
+      ? `没有新增或更新，Apifox 忽略了 ${t.ignored} 项`
+      : "没有新增或更新（内容可能与 Apifox 上已有的相同）";
+  }
+  const parts = [`新增 ${t.created} 项`, `更新 ${t.updated} 项`];
+  if (t.ignored) parts.push(`忽略 ${t.ignored} 项`);
+  if (t.failed) parts.push(`失败 ${t.failed} 项`);
+  return parts.join("，") + (outcome === "partial" ? "（有导入报错）" : "");
+}
+
 function applyPush(payload) {
   state.pushed = true;
-  const c = payload.counters || {};
-  const parts = [];
-  for (const [k, v] of Object.entries(c)) if (v) parts.push(`${k}: ${v}`);
-  setStatus("推送完成：" + (parts.join("，") || "无变更"), "ok");
-  setTimeout(close, 1500);
+  const projects = Array.isArray(payload.projects) ? payload.projects : [];
+  const tally = Array.isArray(payload.tally) ? payload.tally : [];
+  const errors = Array.isArray(payload.errors) ? payload.errors : [];
+  const t = {
+    created: sumField(tally, "created"),
+    updated: sumField(tally, "updated"),
+    ignored: sumField(tally, "ignored"),
+    failed: sumField(tally, "failed"),
+    errors,
+  };
+  let outcome = payload.outcome;
+  if (!RESULT_VERDICTS[outcome]) {
+    outcome = (t.failed > 0 || errors.length > 0)
+      ? (t.created + t.updated > 0 ? "partial" : "failed")
+      : (t.created + t.updated > 0 ? "success" : "unchanged");
+  }
+  const verdict = RESULT_VERDICTS[outcome];
+  let html = `<div class="verdict ${verdict.cls}">
+    <div class="line">${verdict.line}</div>
+    <div class="sub">${escapeHtml(resultSubtitle(outcome, t))}</div>
+  </div>`;
+  for (const p of projects) {
+    const rows = Array.isArray(p.tally) ? p.tally : [];
+    const pErrors = Array.isArray(p.errors) ? p.errors : [];
+    if (!rows.length && !pErrors.length) continue;
+    const tag = p.outcome && PROJECT_OUTCOMES[p.outcome]
+      ? ` <span class="tag ${RESULT_VERDICTS[p.outcome].cls}">${PROJECT_OUTCOMES[p.outcome]}</span>` : "";
+    html += `<div class="proj"><div class="name">${escapeHtml(p.label || p.projectId || "")}${tag}</div>`;
+    if (rows.length) html += tallyTable(rows);
+    if (pErrors.length) html += errorList(pErrors);
+    html += "</div>";
+  }
+  if (errors.length && !projects.some(p => Array.isArray(p.errors) && p.errors.length)) {
+    html += errorList(errors);
+  }
+  $("resultBody").innerHTML = html;
+  $("resultStatus").textContent = state.projectName && state.projectId
+    ? `${state.projectName}（${state.projectId}）` : (state.projectId || "");
+  $("result").hidden = false;
+  setStatus(`${verdict.line}：${resultSubtitle(outcome, t)}`, verdict.cls === "err" ? "err" : "ok");
+  updateActions();
+  $("resultClose").focus();
 }
 
 function onMessage(text) {
   let payload;
   try { payload = JSON.parse(text); } catch { return; }
-  busy(false);
+  if (payload.type !== "progress") busy(false);
   switch (payload.type) {
     case "state":
       {
@@ -403,15 +801,44 @@ function onMessage(text) {
       send({ op: "scan" });
       break;
       }
+    case "progress":
+      busy(true);
+      setStatus(payload.message || "");
+      break;
     case "scan": applyScan(payload); break;
+    case "teams":
+      state.teams = payload.items || [];
+      if (state.pickerOpen) renderPicker();
+      break;
+    case "projects":
+      state.loadingProjects = false;
+      state.projects = payload.items || [];
+      state.projectsError = "";
+      state.teamsError = "";
+      if (state.pickerOpen) renderPicker();
+      break;
     case "pushResult": applyPush(payload); break;
-    case "error":
+    case "error": {
       if (state.binding) {
         state.binding = false;
-        renderDestination();
       }
+      if (payload.op === "listProjects" || payload.op === "listTeams") {
+        state.loadingProjects = false;
+        if (payload.op === "listProjects") state.projectsError = payload.message || "获取项目列表失败";
+        else state.teamsError = payload.message || "获取团队列表失败";
+        if (state.pickerOpen) renderPicker();
+      } else if (state.pendingPush) {
+        state.pendingPush = false;
+        state.pickerNotice = payload.message || "选择项目失败";
+        if (state.pickerOpen) renderPicker();
+      }
+      if (payload.op === "push") {
+        applyPush({ outcome: "failed", errors: [payload.message || "推送失败"], tally: [], projects: [] });
+      }
+      renderDestination();
       setStatus(payload.message || "未知错误", "err");
       break;
+    }
   }
 }
 
@@ -439,16 +866,46 @@ $("checkNone").addEventListener("click", () => {
 });
 $("cancel").addEventListener("click", close);
 $("ok").addEventListener("click", doPush);
+$("resultClose").addEventListener("click", close);
 $("bind").addEventListener("click", bindToken);
-
+$("projectClear").addEventListener("click", clearProjectSelection);
+$("pickProject").addEventListener("click", () => {
+  if (state.busy || state.binding) return;
+  openPicker(false);
+});
+$("pickerCancel").addEventListener("click", closePicker);
+$("pickerOk").addEventListener("click", confirmPicker);
+$("pickerRefresh").addEventListener("click", fetchTeamsAndProjects);
+$("pickerSearch").addEventListener("input", () => { state.pickerQuery = $("pickerSearch").value; renderPicker(); });
+$("pickerSearch").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") { if (state.pickerChoice) confirmPicker(); return; }
+  if (ev.key === "Escape") { ev.stopPropagation(); closePicker(); }
+});
+$("pickerTree").addEventListener("click", ev => {
+  const node = ev.target.closest(".node");
+  if (!node) return;
+  if (node.classList.contains("team")) return; // 团队行只做分组标题
+  state.pickerChoice = node.dataset.id || "";
+  state.pickerManual = false;
+  state.pickerNotice = "";
+  renderPicker();
+});
+window.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape") return;
+  if (!$("result").hidden) { ev.stopPropagation(); close(); return; }
+  if (state.pickerOpen) { ev.stopPropagation(); closePicker(); }
+});
 function doPush() {
   const keys = state.apis.filter(a => a.checked).map(a => a.key);
   if (!keys.length) { setStatus("请先勾选要推送的接口", "err"); return; }
   if (state.busy || state.binding) return;
-  const reason = pushBlockReason();
+  const reason = pushBlockReason(true);
   if (reason) { setStatus(reason, "err"); return; }
+  // 官方插件流程：没选项目时，点确定后先选项目。
+  if (!state.projectId) { openPicker(true); return; }
   busy(true);
-  setStatus(`正在推送到 ${state.destination}（项目 ${state.projectId}）…`);
+  const label = state.projectName ? `${state.projectName}（${state.projectId}）` : state.projectId;
+  setStatus(`正在推送到 ${state.destination}（项目 ${label}）…`);
   send({ op: "push", keys, destination: state.destination, projectId: state.projectId });
 }
 
@@ -461,7 +918,7 @@ function bindToken() {
 }
 
 if (window.openidea && window.openidea.onMessage) window.openidea.onMessage(onMessage);
-// 弹窗打开期间设置可能被改（例如项目级覆盖 apiBaseUrl）：重新聚焦时核对目标与绑定状态。
+// 弹窗打开期间令牌或绑定状态可能被改：重新聚焦时核对目标与绑定状态。
 window.addEventListener("focus", () => send({ op: "state" }));
 send({ op: "state" });
 </script>

@@ -1,6 +1,6 @@
 id = "suhaoran.apifox-helper"
 name = "Apifox Helper"
-version = "0.1.3"
+version = "1.0.0"
 description = "参照 Apifox Helper 官方插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），一键推送到 Apifox 项目。"
 description-file = "docs/overview.md"
 authors = ["suhaoran"]
@@ -19,6 +19,16 @@ id = "sync"
 title = "Apifox Helper: 同步接口到 Apifox"
 category = "Apifox Helper"
 
+[[contributes.commands]]
+id = "pick-project"
+title = "Apifox Helper: 选择 Apifox 项目"
+category = "Apifox Helper"
+
+[[contributes.commands]]
+id = "test-token"
+title = "Apifox Helper: 测试访问令牌"
+category = "Apifox Helper"
+
 [[contributes.keymaps]]
 command = "sync"
 key = "Ctrl+Alt+P"
@@ -30,6 +40,15 @@ title = "Apifox Helper"
 web = "web/helper.html"
 width = 900
 height = 620
+popup = true
+
+# 命令面板「Apifox Helper: 选择 Apifox 项目」打开的独立项目选择弹窗：顶部始终显示当前已选项目 + ×。
+[[contributes.dialogs]]
+id = "project"
+title = "Apifox Helper · 选择 Apifox 项目"
+web = "web/project.html"
+width = 860
+height = 560
 popup = true
 
 [[contributes.menus]]
@@ -49,5 +68,13 @@ name = "apifox-token"
 label = "Apifox API 访问令牌"
 description = "Apifox 头像 → 账号设置 → API 访问令牌；推送接口到 Apifox 用。"
 
+# 设置直接放在插件设置一级页（无二级页）：宿主二选一——给了 `schema`（不写 pages）就把
+# 字段直接渲染在插件节点上；这种一级页不支持 `actions`（按钮只有 pages 里才有），所以「选择 / 查看
+# 当前项目…」「测试令牌」以命令面板命令提供（pick-project / test-token）。访问令牌输入
+# 由宿主自动追加在页底 Secrets 区。
+# 宿主设置页只渲染静态 schema，插件不能往里写动态文字（如当前选中的项目）。
+# 选中的 Apifox 项目按 IDE 项目根存插件 storage：项目弹窗（顶部常显当前项目 + × 清除）
+# 由命令 pick-project 或推送弹窗顶部「更换」打开。
 [contributes.settings]
-schema = "settings.schema.json"
+title = "Apifox Helper"
+schema = "settings/settings.json"
