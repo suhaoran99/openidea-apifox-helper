@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Apifox Helper</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    font: 15px/1.5 var(--openidea-font-ui, system-ui, -apple-system, "Segoe UI", sans-serif);
+    color: var(--openidea-fg, #d4d4d4);
+    background: var(--openidea-bg, #1e1f22);
+  }
+
+  .bar { flex: none; display: flex; gap: 8px; padding: 8px 10px; }
+  .bar .acts { flex: none; display: flex; align-items: center; gap: 12px; }
+  .bar input {
+    flex: 1; min-width: 0; padding: 6px 10px;
+    font: inherit; color: inherit;
+    background: var(--openidea-bg-input, #2b2d30);
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 5px;
+  }
+  .bar input:focus {
+    outline: none; border-color: var(--openidea-focus-ring, #3574f0);
+    box-shadow: 0 0 0 1px var(--openidea-focus-ring, #3574f0);
+  }
+
+  .list { flex: 1; overflow: auto; padding: 2px 0 8px; user-select: none; }
+  .node { display: flex; align-items: center; gap: 5px; padding: 4px 12px; cursor: pointer; }
+  .node:hover { background: var(--openidea-bg-hover, #2a2c30); }
+  .node .tw {
+    flex: none; width: 16px; text-align: center;
+    color: var(--openidea-fg-muted, #9da0a8); font-size: 11px;
+  }
+  .node input[type=checkbox] { flex: none; }
+  .node .folder { font-weight: 600; }
+  .node .cnt { color: var(--openidea-fg-muted, #9da0a8); font-size: 13px; margin-left: 4px; }
+
+  .m {
+    flex: none; width: 50px; text-align: center;
+    font: 700 11px/19px var(--openidea-font-mono, ui-monospace, monospace);
+    border-radius: 3px; white-space: nowrap;
+  }
+  .m-GET    { color: #7ee787; background: color-mix(in srgb, #3fb950 18%, transparent); }
+  .m-POST   { color: #79c0ff; background: color-mix(in srgb, #4a9eff 18%, transparent); }
+  .m-PUT    { color: #e3b341; background: color-mix(in srgb, #d29922 18%, transparent); }
+  .m-DELETE { color: #f85149; background: color-mix(in srgb, #f85149 18%, transparent); }
+  .m-PATCH  { color: #d2a8ff; background: color-mix(in srgb, #a371f7 18%, transparent); }
+  .m-HEAD, .m-OPTIONS, .m-ANY { color: var(--openidea-fg-muted, #9da0a8);
+    background: color-mix(in srgb, var(--openidea-fg-muted, #9da0a8) 14%, transparent); }
+
+  .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lbl.deprecated { text-decoration: line-through; opacity: .6; }
+  .path { color: var(--openidea-fg-muted, #9da0a8); font-size: 13px; margin-left: 6px; }
+
+  .empty { padding: 36px 16px; text-align: center; color: var(--openidea-fg-muted, #9da0a8); }
+
+  .foot {
+    flex: none; display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; border-top: 1px solid var(--openidea-border, #393b40);
+  }
+  .foot .status { flex: 1; min-width: 0; font-size: 13px;
+    color: var(--openidea-fg-muted, #9da0a8);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .foot .status.err { color: var(--openidea-danger, #f85149); }
+  .foot .status.ok { color: var(--openidea-success, #3fb950); }
+  .foot button {
+    padding: 5px 16px; font: inherit; cursor: pointer;
+    color: inherit; background: var(--openidea-bg-input, #2b2d30);
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 5px;
+  }
+  .foot button.primary {
+    color: #fff; border-color: transparent;
+    background: var(--openidea-accent, #3574f0);
+  }
+  .foot button:disabled { opacity: .5; cursor: default; }
+
+  .gear {
+    flex: none; font-size: 13px; color: var(--openidea-fg-muted, #9da0a8);
+    display: flex; gap: 12px; padding: 0 12px 6px;
+  }
+  a { color: var(--openidea-link, #6ea8fe); cursor: pointer; text-decoration: none; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <input id="q" type="text" autofocus spellcheck="false" autocomplete="off"
+           placeholder="搜索接口路径、注释、Controller 名（回车推送已勾选接口）">
+    <span class="acts">
+      <a id="checkAll">全选</a>
+      <a id="checkNone">取消全选</a>
+    </span>
+  </div>
+  <div class="list" id="list"><div class="empty">正在扫描当前项目…</div></div>
+  <div class="gear">
+    <a id="settings">推送设置（令牌 / 项目 / 冲突策略）…</a>
+  </div>
+  <div class="foot">
+    <span class="status" id="status"></span>
+    <button id="cancel">Cancel</button>
+    <button id="ok" class="primary">OK</button>
+  </div>
+
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const state = { apis: [], controllers: {}, q: "", pushed: false };
+
+function escapeHtml(v) {
+  return String(v ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function send(message) {
+  if (window.openidea && window.openidea.postMessage) {
+    window.openidea.postMessage(JSON.stringify(message));
+  }
+}
+
+function close() {
+  if (window.openidea && window.openidea.dialog) window.openidea.dialog.close();
+}
+
+function busy(on) { $("ok").disabled = on; }
+
+function setStatus(text, cls) {
+  const el = $("status");
+  el.className = "status " + (cls || "");
+  el.textContent = text;
+}
+
+/* ---------- 树构建：endpoint → Controller → 接口 ---------- */
+
+function matches(api, q) {
+  if (!q) return true;
+  return (api.method + " " + api.path + " " + api.name + " " + api.controller)
+    .toLowerCase().includes(q);
+}
+
+function visibleApis() {
+  return state.apis.filter(a => matches(a, state.q));
+}
+
+function checkedCount() {
+  return state.apis.filter(a => a.checked).length;
+}
+
+function controllerNode(name) {
+  if (!state.controllers[name]) state.controllers[name] = { open: true };
+  return state.controllers[name];
+}
+
+function renderList() {
+  const list = $("list");
+  const vis = visibleApis();
+  if (!vis.length) {
+    list.innerHTML = state.apis.length
+      ? '<div class="empty">没有匹配的接口。</div>'
+      : '<div class="empty">没有扫到接口。</div>';
+    setStatus(`${state.apis.length} 个接口，已勾选 ${checkedCount()}`);
+    $("ok").disabled = !checkedCount();
+    return;
+  }
+  const q = state.q;
+  const byController = new Map();
+  for (const a of vis) {
+    if (!byController.has(a.controller)) byController.set(a.controller, []);
+    byController.get(a.controller).push(a);
+  }
+  let html = `<div class="node" data-node="endpoint">
+    <span class="tw">${state.q ? "" : "▾"}</span>
+    <span class="folder">endpoint</span>
+    <span class="cnt">(${vis.length})</span>
+  </div>`;
+  if (!state.q) {
+    for (const [ctrl, apis] of byController) {
+      const c = controllerNode(ctrl);
+      html += `<div class="node" data-node="${escapeHtml(ctrl)}" style="padding-left:24px">
+        <span class="tw">${c.open ? "▾" : "▸"}</span>
+        <span class="folder">${escapeHtml(ctrl)}</span>
+        <span class="cnt">(${apis.length})</span>
+      </div>`;
+      if (c.open) html += rowsOf(apis, q, 40);
+    }
+  } else {
+    html += rowsOf(vis, q, 24);
+  }
+  list.innerHTML = html;
+  wireEvents(list);
+  const n = checkedCount();
+  setStatus(`${state.apis.length} 个接口，已勾选 ${n}`);
+  $("ok").disabled = !n;
+}
+
+function rowsOf(apis, q, pad) {
+  return apis.map(a => `
+    <div class="node" data-key="${escapeHtml(a.key)}" style="padding-left:${pad}px">
+      <span class="tw"></span>
+      <input type="checkbox" ${a.checked ? "checked" : ""}>
+      <span class="m m-${escapeHtml(a.method)}">${escapeHtml(a.method)}</span>
+      <span class="lbl ${a.deprecated ? "deprecated" : ""}">${escapeHtml(a.name)
+        }<span class="path">${escapeHtml(a.path)}</span></span>
+    </div>`).join("");
+}
+
+function wireEvents(list) {
+  for (const node of list.querySelectorAll(".node[data-node]")) {
+    node.addEventListener("click", ev => {
+      if (ev.target.tagName === "INPUT") return;
+      const name = node.dataset.node;
+      if (name === "endpoint") return;
+      controllerNode(name).open = !controllerNode(name).open;
+      renderList();
+    });
+  }
+  for (const row of list.querySelectorAll(".node[data-key]")) {
+    const key = row.dataset.key;
+    const api = state.apis.find(a => a.key === key);
+    const box = row.querySelector("input[type=checkbox]");
+    // 点行任意处切换勾选。
+    row.addEventListener("click", ev => {
+      if (ev.target === box) return;
+      api.checked = !api.checked;
+      renderList();
+    });
+    // 直接点复选框：把浏览器改的勾选态写回 state，否则重渲染会把它弹回去。
+    box.addEventListener("change", () => { api.checked = box.checked; renderList(); });
+    row.addEventListener("dblclick", () => {
+      if (api) send({ op: "open", file: api.file, line: api.line || 0, column: 0 });
+    });
+  }
+}
+
+/* ---------- 消息处理 ---------- */
+
+function applyState(payload) {
+  if (payload.tokenSet) setStatus("令牌已配置", "ok");
+}
+
+function applyScan(payload) {
+  // controller 字段形如 com.acme.UserController，树里只显示类名。
+  state.apis = payload.items.map(item => ({
+    ...item,
+    controller: String(item.controller || "").split(".").pop(),
+    file: item.file || "",
+    line: item.line || 0,
+    checked: false,
+  }));
+  renderList();
+  const raw = payload.debug ? `（抓取路径：${payload.debug}）` : "（未抓到编辑器文件）";
+  if (payload.scope && state.apis.length) {
+    setStatus(`已限定当前文件：${payload.scope} · ${state.apis.length} 个接口，已勾选 ${checkedCount()}`);
+  } else if (payload.scope) {
+    setStatus(`当前文件没扫到接口：${payload.scope} ${raw}`, "err");
+  } else {
+    setStatus(`全项目扫描 · ${state.apis.length} 个接口，已勾选 ${checkedCount()} ${raw}`);
+  }
+  if (payload.limitHit) setStatus("文件数达到扫描上限，部分接口可能没扫到", "err");
+  else if (payload.jarClasses) setStatus(`提示：${payload.jarClasses} 个模型来自依赖 Jar，DTO 字段可能不全`);
+}
+
+function applyPush(payload) {
+  state.pushed = true;
+  const c = payload.counters || {};
+  const parts = [];
+  for (const [k, v] of Object.entries(c)) if (v) parts.push(`${k}: ${v}`);
+  setStatus("推送完成：" + (parts.join("，") || "无变更"), "ok");
+  setTimeout(close, 1500);
+}
+
+function onMessage(text) {
+  let payload;
+  try { payload = JSON.parse(text); } catch { return; }
+  busy(false);
+  switch (payload.type) {
+    case "state":
+      applyState(payload);
+      busy(true);
+      send({ op: "scan" });
+      break;
+    case "scan": applyScan(payload); break;
+    case "pushResult": applyPush(payload); break;
+    case "error": setStatus(payload.message || "未知错误", "err"); break;
+  }
+}
+
+/* ---------- 交互 ---------- */
+
+$("q").addEventListener("input", () => {
+  state.q = $("q").value.trim().toLowerCase();
+  renderList();
+});
+$("q").addEventListener("keydown", ev => {
+  if (ev.key === "Enter") doPush();
+});
+$("settings").addEventListener("click", () => send({ op: "openSettings" }));
+// 全选只作用于当前可见（搜索过滤后）的接口；取消全选清掉全部。
+$("checkAll").addEventListener("click", () => {
+  const vis = visibleApis();
+  for (const a of vis) a.checked = true;
+  renderList();
+  setStatus(`已勾选当前可见的 ${vis.length} 个接口，共勾选 ${checkedCount()}`);
+});
+$("checkNone").addEventListener("click", () => {
+  for (const a of state.apis) a.checked = false;
+  renderList();
+  setStatus(`已取消全部勾选 · ${state.apis.length} 个接口`);
+});
+$("cancel").addEventListener("click", close);
+$("ok").addEventListener("click", doPush);
+
+function doPush() {
+  const keys = state.apis.filter(a => a.checked).map(a => a.key);
+  if (!keys.length) { setStatus("请先勾选要推送的接口", "err"); return; }
+  busy(true);
+  setStatus("正在推送…");
+  send({ op: "push", keys });
+}
+
+if (window.openidea && window.openidea.onMessage) window.openidea.onMessage(onMessage);
+send({ op: "state" });
+</script>
+</body>
+</html>

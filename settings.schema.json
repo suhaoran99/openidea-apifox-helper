@@ -1,0 +1,41 @@
+{
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "title": "Apifox 项目 ID",
+      "description": "Apifox 项目设置 → 基本设置里查看；弹窗里选择项目后会自动记住",
+      "default": ""
+    },
+    "apiBaseUrl": {
+      "type": "string",
+      "title": "开放 API 地址",
+      "description": "默认官方 https://api.apifox.com，自建/私有化部署改成对应地址（需授予网络权限）",
+      "default": "https://api.apifox.com"
+    },
+    "endpointOverwriteBehavior": {
+      "type": "string",
+      "title": "接口冲突处理",
+      "description": "推送时遇到同名接口怎么办",
+      "enum": ["OVERWRITE_EXISTING", "AUTO_MERGE", "KEEP_EXISTING", "CREATE_NEW"],
+      "default": "AUTO_MERGE"
+    },
+    "schemaOverwriteBehavior": {
+      "type": "string",
+      "title": "数据模型冲突处理",
+      "enum": ["OVERWRITE_EXISTING", "AUTO_MERGE", "KEEP_EXISTING", "CREATE_NEW"],
+      "default": "AUTO_MERGE"
+    },
+    "annotationMappings": {
+      "type": "string",
+      "multiline": true,
+      "title": "自定义映射注解",
+      "description": "每行一条：自定义注解=Spring注解，例如 MyGetMapping=GetMapping",
+      "default": ""
+    },
+    "paramHasParentField": {
+      "type": "boolean",
+      "title": "出入参包含父类字段",
+      "default": true
+    }
+  }
+}

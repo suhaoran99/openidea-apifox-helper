@@ -1,0 +1,52 @@
+id = "suhaoran.apifox-helper"
+name = "Apifox Helper"
+version = "0.1.0"
+description = "参照 Apifox Helper 官方插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），一键推送到 Apifox 项目。"
+authors = ["suhaoran"]
+license = "MIT"
+categories = ["frameworks", "tools"]
+engines.openidea = "^1.25"
+wasm = "dist/plugin.wasm"
+activation = ["on-command:*"]
+
+[capabilities]
+required = ["project.read", "storage", "secrets", "net:api.apifox.com"]
+optional = ["net:ask"]
+
+[[contributes.commands]]
+id = "sync"
+title = "Apifox Helper: 同步接口到 Apifox"
+category = "Apifox Helper"
+
+[[contributes.keymaps]]
+command = "sync"
+key = "Ctrl+Alt+P"
+mac = "Meta+Alt+P"
+
+[[contributes.dialogs]]
+id = "helper"
+title = "Apifox Helper"
+web = "web/helper.html"
+width = 900
+height = 620
+popup = true
+
+[[contributes.menus]]
+menu = "tools"
+command = "sync"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "sync"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "sync"
+
+[[contributes.secrets]]
+name = "apifox-token"
+label = "Apifox API 访问令牌"
+description = "Apifox 头像 → 账号设置 → API 访问令牌；推送接口到 Apifox 用。"
+
+[contributes.settings]
+schema = "settings.schema.json"

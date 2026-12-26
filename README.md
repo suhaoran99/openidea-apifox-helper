@@ -1,0 +1,42 @@
+# Apifox Helper for OpenIDEA
+
+参照 [Apifox Helper 官方插件](https://plugins.jetbrains.com/plugin/21338-apifox-helper)（JetBrains 商店）做的 OpenIDEA 插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），勾选后一键推送到 Apifox 项目。
+
+包：`suhaoran.apifox-helper-0.1.0.oiplugin` ｜ 插件 id：`suhaoran.apifox-helper` ｜ API：`^1.25`
+
+## 功能
+
+- **接口扫描**：解析项目里的 Spring MVC Controller（`@RestController` / `@Controller`），提取路径、方法、参数、请求/响应模型；`Result<T>` / `ResponseEntity<T>` 等包装壳自动解包成业务模型
+- **可视化选择**：弹出窗口按 Controller 分组展示接口树，支持搜索、勾选、双击跳转源码
+- **一键推送**：勾选接口转成 OpenAPI 3.0.1 推送到 Apifox 项目，返回新增/更新/跳过计数
+- **多种入口**：快捷键、Tools 菜单、编辑器右键、项目树右键
+
+## 快捷键
+
+| 命令 | macOS | Windows / Linux |
+| --- | --- | --- |
+| `Apifox Helper: 同步接口到 Apifox` | `Meta+Alt+P`（⌘⌥P） | `Ctrl+Alt+P` |
+
+快捷键可在 **Settings › Keymap** 里改。
+
+## 使用步骤
+
+1. 配置 Apifox 访问令牌：**Settings › 插件 › Apifox Helper** 里按提示，或在首次推送时按引导填入 `apifox-token`（Apifox 头像 → 账号设置 → API 访问令牌）
+2. 打开要同步的 Controller 文件（或选中它所在目录）
+3. 快捷键 `⌘⌥P`（Windows/Linux `Ctrl+Alt+P`）/ 右键菜单 **同步接口到 Apifox**，弹出接口选择窗口
+4. 搜索、勾选要推送的接口（默认当前文件所在模块），点 **OK** 推送
+5. 首次推送需在窗口里选择 Apifox 项目，选择后自动记住；推送结果显示新增/更新/跳过计数
+
+## 设置项
+
+- `projectId`：Apifox 项目 ID（弹窗里选择项目后自动记住）
+- `apiBaseUrl`：开放 API 地址，默认官方 `https://api.apifox.com`，私有化部署改对应地址
+- `endpointOverwriteBehavior` / `schemaOverwriteBehavior`：推送冲突处理（覆盖 / 自动合并 / 保留已有 / 另存新接口）
+- `annotationMappings`：自定义映射注解（每行一条 `MyGetMapping=GetMapping`）
+- `paramHasParentField`：出入参是否包含父类字段
+
+## 注意事项
+
+- Apifox 访问令牌存在插件 secrets 里（不经设置文件落盘明文）
+- 弹窗作用域按当前编辑器文件所在模块限定；从项目树目录右键打开则扫该目录
+- 私有化部署需额外授予对应地址的网络权限
