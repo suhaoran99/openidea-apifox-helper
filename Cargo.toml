@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-suhaoran-apifox-helper"
-version = "0.1.2"
+version = "1.0.0"
 edition = "2024"
 publish = false
 license = "MIT"

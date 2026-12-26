@@ -1,0 +1,44 @@
+{
+  "properties": {
+    "endpointOverwriteBehavior": {
+      "type": "string",
+      "title": "匹配到相同接口时",
+      "group": "冲突处理",
+      "enum": ["AUTO_MERGE", "OVERWRITE_EXISTING", "KEEP_EXISTING", "CREATE_NEW"],
+      "default": "AUTO_MERGE",
+      "enumOptions": [
+        { "value": "AUTO_MERGE", "label": "智能合并", "description": "自动合并本次推送的修改" },
+        { "value": "OVERWRITE_EXISTING", "label": "覆盖现有接口", "description": "用本次推送的内容覆盖" },
+        { "value": "KEEP_EXISTING", "label": "保留现有接口", "description": "跳过修改，保留 Apifox 里已有的内容" },
+        { "value": "CREATE_NEW", "label": "创建新接口", "description": "不覆盖，另建一个接口" }
+      ]
+    },
+    "schemaOverwriteBehavior": {
+      "type": "string",
+      "title": "匹配到相同数据模型时",
+      "group": "冲突处理",
+      "enum": ["AUTO_MERGE", "OVERWRITE_EXISTING", "KEEP_EXISTING", "CREATE_NEW"],
+      "default": "AUTO_MERGE",
+      "enumOptions": [
+        { "value": "AUTO_MERGE", "label": "智能合并", "description": "自动合并本次推送的修改" },
+        { "value": "OVERWRITE_EXISTING", "label": "覆盖现有数据模型", "description": "用本次推送的内容覆盖" },
+        { "value": "KEEP_EXISTING", "label": "保留现有数据模型", "description": "跳过修改，保留 Apifox 里已有的内容" },
+        { "value": "CREATE_NEW", "label": "创建新数据模型", "description": "不覆盖，另建一个数据模型" }
+      ]
+    },
+    "annotationMappings": {
+      "type": "string",
+      "multiline": true,
+      "title": "自定义映射注解",
+      "group": "其他",
+      "description": "每行一条：自定义注解=Spring注解，例如 MyGetMapping=GetMapping",
+      "default": ""
+    },
+    "paramHasParentField": {
+      "type": "boolean",
+      "title": "出入参包含父类字段",
+      "group": "其他",
+      "default": true
+    }
+  }
+}
