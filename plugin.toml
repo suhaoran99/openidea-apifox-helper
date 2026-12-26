@@ -12,7 +12,6 @@ activation = ["on-command:*"]
 
 [capabilities]
 required = ["project.read", "storage", "secrets", "net:api.apifox.com"]
-optional = ["net:ask"]
 
 [[contributes.commands]]
 id = "sync"
