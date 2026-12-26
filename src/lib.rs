@@ -24,11 +24,7 @@ const DIALOG: &str = "helper";
 const MAX_CONTROLLER_FILES: usize = 4_000;
 
 #[derive(Default)]
-struct ApifoxHelper {
-    /// 命令触发时记录的模块前缀。弹窗后续的 scan/push 消息不带编辑器上下文，
-    /// 必须在打开弹窗那一下（run_command / render）先抓当前文件。
-    scope: Option<String>,
-}
+struct ApifoxHelper;
 
 impl ApifoxHelper {
     fn handle_dialog_message(&mut self, text: &str, ctx: &Invocation) -> Result<(), Error> {
@@ -38,6 +34,7 @@ impl ApifoxHelper {
         let result = match op {
             "state" => self.op_state(),
             "setToken" => self.op_set_token(&request),
+            "bindToken" => self.op_bind_token(&request),
             "listProjects" => apifox::list_projects().map(|items| {
                 serde_json::json!({
                     "type": "projects",
@@ -66,9 +63,18 @@ impl ApifoxHelper {
 
     /// 弹窗初始状态：设置默认值 + 令牌是否已配置。
     fn op_state(&self) -> Result<serde_json::Value, Error> {
+        let destination = apifox::base_destination();
+        let (destination_url, destination_origin, destination_error) = match &destination {
+            Ok(dest) => (dest.base_url.clone(), dest.origin.clone(), String::new()),
+            Err(err) => (String::new(), String::new(), err.to_string()),
+        };
         Ok(serde_json::json!({
             "type": "state",
             "tokenSet": host::secret_is_set(apifox::TOKEN_SECRET),
+            "destination": destination_url,
+            "destinationOrigin": destination_origin,
+            "destinationError": destination_error,
+            "boundOrigin": apifox::bound_origin().unwrap_or_default(),
             "projectId": host::setting_string("projectId").unwrap_or_default(),
             "apiBaseUrl": host::setting_string("apiBaseUrl").unwrap_or_default(),
             "endpointOverwrite": host::setting_string("endpointOverwriteBehavior")
@@ -87,8 +93,28 @@ impl ApifoxHelper {
         if token.is_empty() {
             return Err("令牌不能为空".into());
         }
+        let expected = request
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let destination = apifox::confirm_current(expected)?;
         host::secret_set(apifox::TOKEN_SECRET, token)?;
-        Ok(serde_json::json!({ "type": "tokenSet" }))
+        // 保存令牌的同时显式绑定到界面确认过的 HTTPS origin。
+        host::storage::set(apifox::TOKEN_ORIGIN_KEY, &destination.origin)?;
+        self.op_state()
+    }
+
+    /// 换推送目标（例如项目覆盖了 apiBaseUrl）后，必须由用户在弹窗里明确重新绑定。
+    fn op_bind_token(&self, request: &serde_json::Value) -> Result<serde_json::Value, Error> {
+        let expected = request
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if expected.is_empty() {
+            return Err("缺少要确认的推送目标".into());
+        }
+        apifox::bind_current(expected)?;
+        self.op_state()
     }
 
     /// 扫描当前项目，返回列表行（带稳定 key，推送时按 key 过滤）。
@@ -129,7 +155,7 @@ impl ApifoxHelper {
     }
 
     /// 选中的接口转 OpenAPI 后推到 Apifox；项目 ID 优先取消息里的，缺省回设置。
-    fn op_push(&self, request: &serde_json::Value, ctx: &Invocation) -> Result<serde_json::Value, Error> {
+    fn op_push(&self, request: &serde_json::Value, _ctx: &Invocation) -> Result<serde_json::Value, Error> {
         let project_id = request
             .get("projectId")
             .and_then(|v| v.as_str())
@@ -149,6 +175,15 @@ impl ApifoxHelper {
         if selected.is_empty() {
             return Err("请先勾选要推送的接口".into());
         }
+        if project_id.trim().is_empty() {
+            return Err("请先选择 Apifox 项目".into());
+        }
+        let confirmed = request
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let destination = apifox::confirm_current(confirmed)?;
+        apifox::ensure_bound(&destination)?;
         let spec = scan_outcome()?;
         let doc = openapi::build(&spec, Some(&selected));
         let opts = apifox::ImportOptions {
@@ -279,8 +314,57 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(text).unwrap();
         assert_eq!(payload["type"], "state");
         assert_eq!(payload["tokenSet"], false);
+        assert_eq!(payload["destination"], "https://api.apifox.com");
+        assert_eq!(payload["boundOrigin"], "");
+        assert_eq!(payload["destinationError"], "");
         assert_eq!(payload["endpointOverwrite"], "KEEP_EXISTING");
         assert_eq!(payload["schemaOverwrite"], "AUTO_MERGE");
+    }
+
+    #[test]
+    fn state_reports_invalid_destination() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.set_setting("apiBaseUrl", r#""http://example.com""#);
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        plugin
+            .handle_dialog_message(r#"{"op":"state"}"#, &ctx)
+            .expect("state");
+        let (_, text) = &host.view_messages()[0];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["destination"], "");
+        assert_eq!(payload["destinationOrigin"], "");
+        assert!(payload["destinationError"]
+            .as_str()
+            .unwrap()
+            .contains("只允许 HTTPS"));
+    }
+
+    #[test]
+    fn bind_token_message_requires_current_destination_and_secret() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.declare_secret(apifox::TOKEN_SECRET);
+        host.set_secret(apifox::TOKEN_SECRET, "abc123");
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        plugin
+            .handle_dialog_message(
+                r#"{"op":"bindToken","destination":"https://other.example.com"}"#,
+                &ctx,
+            )
+            .expect("bindToken handled");
+        let (_, text) = &host.view_messages()[0];
+        assert!(text.contains("推送目标已变"), "got {text}");
+        plugin
+            .handle_dialog_message(
+                r#"{"op":"bindToken","destination":"https://api.apifox.com"}"#,
+                &ctx,
+            )
+            .expect("bindToken handled");
+        let (_, text) = &host.view_messages()[1];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["type"], "state");
+        assert_eq!(payload["boundOrigin"], "https://api.apifox.com");
     }
 
     #[test]
@@ -291,10 +375,31 @@ mod tests {
         let mut plugin = ApifoxHelper::default();
         let ctx = host.invocation();
         plugin
-            .handle_dialog_message(r#"{"op":"setToken","token":" abc123 "}"#, &ctx)
+            .handle_dialog_message(
+                r#"{"op":"setToken","token":" abc123 ","destination":"https://api.apifox.com"}"#,
+                &ctx,
+            )
             .expect("setToken");
-        assert_eq!(host.view_messages()[0].1, r#"{"type":"tokenSet"}"#);
+        let (_, text) = &host.view_messages()[0];
+        let payload: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(payload["type"], "state");
+        assert_eq!(payload["tokenSet"], true);
+        assert_eq!(payload["boundOrigin"], "https://api.apifox.com");
         assert!(openidea_plugin::host::secret_is_set(apifox::TOKEN_SECRET));
+    }
+
+    #[test]
+    fn set_token_requires_confirmed_destination() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.declare_secret(apifox::TOKEN_SECRET);
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        plugin
+            .handle_dialog_message(r#"{"op":"setToken","token":"abc123"}"#, &ctx)
+            .expect("setToken message handled");
+        let (_, text) = &host.view_messages()[0];
+        assert!(text.contains("推送目标已变"), "got {text}");
+        assert!(!openidea_plugin::host::secret_is_set(apifox::TOKEN_SECRET));
     }
 
     #[test]
@@ -358,5 +463,39 @@ public class UserController {
             .expect("push");
         let (_, push_text) = &host.view_messages()[1];
         assert!(push_text.contains("请先选择 Apifox 项目"), "got {push_text}");
+    }
+
+    #[test]
+    fn push_requires_confirmed_destination_and_token_binding() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.declare_secret(apifox::TOKEN_SECRET);
+        host.set_setting("projectId", r#""1""#);
+        let mut plugin = ApifoxHelper::default();
+        let ctx = host.invocation();
+        // 没有用户在界面确认的目标，push 不得扫描/发送。
+        plugin
+            .handle_dialog_message(
+                &serde_json::json!({"op":"push","projectId":"1","keys":["k1"]}).to_string(),
+                &ctx,
+            )
+            .expect("push handled");
+        let (_, text) = &host.view_messages()[0];
+        assert!(text.contains("推送目标已变"), "got {text}");
+        assert!(host.requests().is_empty());
+        // 令牌未绑定目标，即使带了目标也必须拒绝。
+        host.set_secret(apifox::TOKEN_SECRET, "abc123");
+        plugin
+            .handle_dialog_message(
+                &serde_json::json!({
+                    "op":"push", "projectId":"1", "keys":["k1"],
+                    "destination":"https://api.apifox.com"
+                })
+                .to_string(),
+                &ctx,
+            )
+            .expect("push handled");
+        let (_, text) = &host.view_messages()[1];
+        assert!(text.contains("尚未绑定"), "got {text}");
+        assert!(host.requests().is_empty());
     }
 }

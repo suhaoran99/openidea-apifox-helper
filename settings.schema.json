@@ -9,7 +9,7 @@
     "apiBaseUrl": {
       "type": "string",
       "title": "开放 API 地址",
-      "description": "默认官方 https://api.apifox.com，自建/私有化部署改成对应地址（需授予网络权限）",
+      "description": "只接受 https://主机[:端口][/路径]；默认官方地址。令牌绑定到确认时的 HTTPS origin；项目级覆盖或更换主机后需要到弹窗里明确改绑，否则停用推送",
       "default": "https://api.apifox.com"
     },
     "endpointOverwriteBehavior": {

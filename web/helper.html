@@ -27,6 +27,25 @@
     box-shadow: 0 0 0 1px var(--openidea-focus-ring, #3574f0);
   }
 
+  .dest {
+    flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+    padding: 0 12px 8px; font-size: 13px;
+    color: var(--openidea-fg-muted, #9da0a8);
+  }
+  .dest[hidden] { display: none; }
+  .dest .url {
+    font-family: var(--openidea-font-mono, ui-monospace, monospace);
+    color: var(--openidea-fg, #d4d4d4); overflow-wrap: anywhere;
+  }
+  .dest .dest-note { color: var(--openidea-fg-muted, #9da0a8); }
+  .dest.warn .dest-note, .dest.err .dest-note { color: var(--openidea-danger, #f85149); }
+  .dest button {
+    flex: none; padding: 2px 8px; font: inherit; cursor: pointer;
+    color: inherit; background: var(--openidea-bg-input, #2b2d30);
+    border: 1px solid var(--openidea-border, #393b40); border-radius: 4px;
+  }
+  .dest button:disabled { opacity: .5; cursor: default; }
+
   .list { flex: 1; overflow: auto; padding: 2px 0 8px; user-select: none; }
   .node { display: flex; align-items: center; gap: 5px; padding: 4px 12px; cursor: pointer; }
   .node:hover { background: var(--openidea-bg-hover, #2a2c30); }
@@ -93,6 +112,12 @@
       <a id="checkNone">取消全选</a>
     </span>
   </div>
+  <div class="dest" id="dest" hidden>
+    <span>推送目标</span>
+    <span class="url" id="destUrl"></span>
+    <span class="dest-note" id="destNote"></span>
+    <button id="bind" type="button" hidden></button>
+  </div>
   <div class="list" id="list"><div class="empty">正在扫描当前项目…</div></div>
   <div class="gear">
     <a id="settings">推送设置（令牌 / 项目 / 冲突策略）…</a>
@@ -107,7 +132,11 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const state = { apis: [], controllers: {}, q: "", pushed: false };
+const state = {
+  apis: [], controllers: {}, q: "", pushed: false, busy: false, binding: false, scanned: false,
+  tokenSet: false, destination: "", destinationOrigin: "", destinationError: "",
+  boundOrigin: "", apiBaseUrl: "",
+};
 
 function escapeHtml(v) {
   return String(v ?? "").replace(/[&<>"']/g, ch => ({
@@ -125,7 +154,17 @@ function close() {
   if (window.openidea && window.openidea.dialog) window.openidea.dialog.close();
 }
 
-function busy(on) { $("ok").disabled = on; }
+function updateActions() {
+  $("ok").disabled =
+    state.busy || state.binding || state.pushed || checkedCount() === 0 || !pushReady();
+  const bind = $("bind");
+  if (!bind.hidden) {
+    bind.disabled = state.binding || state.busy || !state.tokenSet ||
+      !!state.destinationError || !state.destination;
+  }
+}
+
+function busy(on) { state.busy = on; updateActions(); }
 
 function setStatus(text, cls) {
   const el = $("status");
@@ -162,7 +201,7 @@ function renderList() {
       ? '<div class="empty">没有匹配的接口。</div>'
       : '<div class="empty">没有扫到接口。</div>';
     setStatus(`${state.apis.length} 个接口，已勾选 ${checkedCount()}`);
-    $("ok").disabled = !checkedCount();
+    updateActions();
     return;
   }
   const q = state.q;
@@ -193,7 +232,7 @@ function renderList() {
   wireEvents(list);
   const n = checkedCount();
   setStatus(`${state.apis.length} 个接口，已勾选 ${n}`);
-  $("ok").disabled = !n;
+  updateActions();
 }
 
 function rowsOf(apis, q, pad) {
@@ -237,8 +276,61 @@ function wireEvents(list) {
 
 /* ---------- 消息处理 ---------- */
 
+function pushReady() {
+  return !state.destinationError && !!state.destination && state.tokenSet &&
+    !!state.boundOrigin && state.boundOrigin === state.destinationOrigin;
+}
+
+function pushBlockReason() {
+  if (state.destinationError) return "开放 API 地址无效，请到推送设置修正";
+  if (!state.destination) return "未确认推送目标";
+  if (!state.tokenSet) return "请先在推送设置中配置令牌";
+  if (!state.boundOrigin) return "请先将令牌绑定到当前推送地址";
+  if (state.boundOrigin !== state.destinationOrigin) {
+    return `令牌已绑定到 ${state.boundOrigin}，请先改绑到当前推送地址`;
+  }
+  return "";
+}
+
+function renderDestination() {
+  const dest = $("dest"), url = $("destUrl"), note = $("destNote"), bind = $("bind");
+  dest.hidden = false;
+  dest.classList.toggle("err", !!state.destinationError);
+  dest.classList.toggle("warn", !state.destinationError && state.tokenSet &&
+    !!state.boundOrigin && state.boundOrigin !== state.destinationOrigin);
+  url.textContent = state.destinationError
+    ? (state.apiBaseUrl || "（未配置）")
+    : state.destination;
+  url.title = url.textContent;
+  bind.hidden = true;
+  bind.disabled = false;
+  bind.textContent = "";
+  if (state.destinationError) {
+    note.textContent = `地址无效：${state.destinationError}`;
+  } else if (!state.tokenSet) {
+    note.textContent = "未配置令牌，请到推送设置填写";
+  } else if (!state.boundOrigin) {
+    note.textContent = "令牌尚未绑定，暂不能推送";
+    bind.hidden = false;
+    bind.textContent = state.binding ? "绑定中…" : "绑定令牌到此地址";
+  } else if (state.boundOrigin !== state.destinationOrigin) {
+    note.textContent = `令牌已绑定到 ${state.boundOrigin}，推送已停用`;
+    bind.hidden = false;
+    bind.textContent = state.binding ? "绑定中…" : "改绑令牌到新地址";
+  } else {
+    note.textContent = "令牌已绑定";
+  }
+  updateActions();
+}
+
 function applyState(payload) {
-  if (payload.tokenSet) setStatus("令牌已配置", "ok");
+  state.tokenSet = !!payload.tokenSet;
+  state.destination = payload.destination || "";
+  state.destinationOrigin = payload.destinationOrigin || "";
+  state.destinationError = payload.destinationError || "";
+  state.boundOrigin = payload.boundOrigin || "";
+  state.apiBaseUrl = payload.apiBaseUrl || "";
+  renderDestination();
 }
 
 function applyScan(payload) {
@@ -278,13 +370,31 @@ function onMessage(text) {
   busy(false);
   switch (payload.type) {
     case "state":
+      {
+      const wasBinding = state.binding;
+      state.binding = false;
       applyState(payload);
+      if (state.scanned) {
+        if (wasBinding && pushReady()) {
+          setStatus(`令牌已绑定到 ${state.destination}`, "ok");
+        }
+        break;
+      }
+      state.scanned = true;
       busy(true);
+      setStatus("正在扫描当前项目…");
       send({ op: "scan" });
       break;
+      }
     case "scan": applyScan(payload); break;
     case "pushResult": applyPush(payload); break;
-    case "error": setStatus(payload.message || "未知错误", "err"); break;
+    case "error":
+      if (state.binding) {
+        state.binding = false;
+        renderDestination();
+      }
+      setStatus(payload.message || "未知错误", "err");
+      break;
   }
 }
 
@@ -312,16 +422,30 @@ $("checkNone").addEventListener("click", () => {
 });
 $("cancel").addEventListener("click", close);
 $("ok").addEventListener("click", doPush);
+$("bind").addEventListener("click", bindToken);
 
 function doPush() {
   const keys = state.apis.filter(a => a.checked).map(a => a.key);
   if (!keys.length) { setStatus("请先勾选要推送的接口", "err"); return; }
+  if (state.busy || state.binding) return;
+  const reason = pushBlockReason();
+  if (reason) { setStatus(reason, "err"); return; }
   busy(true);
-  setStatus("正在推送…");
-  send({ op: "push", keys });
+  setStatus(`正在推送到 ${state.destination}…`);
+  send({ op: "push", keys, destination: state.destination });
+}
+
+function bindToken() {
+  if (state.binding || state.busy || !state.destination || state.destinationError || !state.tokenSet) return;
+  state.binding = true;
+  renderDestination();
+  setStatus(`正在把令牌绑定到 ${state.destination}…`);
+  send({ op: "bindToken", destination: state.destination });
 }
 
 if (window.openidea && window.openidea.onMessage) window.openidea.onMessage(onMessage);
+// 弹窗打开期间设置可能被改（例如项目级覆盖 apiBaseUrl）：重新聚焦时核对目标与绑定状态。
+window.addEventListener("focus", () => send({ op: "state" }));
 send({ op: "state" });
 </script>
 </body>
