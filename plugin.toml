@@ -1,7 +1,8 @@
 id = "suhaoran.apifox-helper"
 name = "Apifox Helper"
-version = "0.1.1"
+version = "0.1.2"
 description = "参照 Apifox Helper 官方插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），一键推送到 Apifox 项目。"
+description-file = "docs/overview.md"
 authors = ["suhaoran"]
 license = "MIT"
 categories = ["frameworks", "tools"]
