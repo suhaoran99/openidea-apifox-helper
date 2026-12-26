@@ -2,7 +2,7 @@
 
 参照 [Apifox Helper 官方插件](https://plugins.jetbrains.com/plugin/21338-apifox-helper)（JetBrains 商店）做的 OpenIDEA 插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），勾选后一键推送到 Apifox 项目。
 
-包：`suhaoran.apifox-helper-0.1.1.oiplugin` ｜ 插件 id：`suhaoran.apifox-helper` ｜ API：`^1.25`
+包：`suhaoran.apifox-helper-0.1.2.oiplugin` ｜ 插件 id：`suhaoran.apifox-helper` ｜ API：`^1.25`
 
 ## 功能
 
