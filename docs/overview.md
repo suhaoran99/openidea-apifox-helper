@@ -38,6 +38,7 @@
 - `endpointOverwriteBehavior` / `schemaOverwriteBehavior`：推送冲突处理（覆盖 / 自动合并 / 保留已有 / 另存新接口）
 - `annotationMappings`：自定义映射注解，每行一条 `MyGetMapping=GetMapping`
 - `paramHasParentField`：出入参是否包含父类字段
+- 项目根目录的 `.apifox-helper.properties` 可覆盖接口目录 / 名称 / 描述的默认解析（支持官方规则子集：`folder.name`、`api.name`、`method.description`、`ignore`、`class.prefix.path`；`#tag` 读 Javadoc 标签、`@注解#属性` 读注解值，详见 [README](https://github.com/suhaoran99/openidea-apifox-helper#解析规则)）
 
 ## 令牌安全
 

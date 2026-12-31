@@ -4,6 +4,7 @@
 //! 之所以自己做而不是调 IDE 语义接口，是因为接口树要在后台事件里跑，
 //! 不能弹窗、也不能依赖语言服务器是否就绪。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use openidea_plugin::{Error, Project, Task, TextQuery, host};
@@ -58,6 +59,9 @@ pub struct Api {
     /// 类或方法上带忽略标记（`@ApiIgnore` / `@Hidden`）。
     pub ignored: bool,
     pub class_name: String,
+    /// Apifox 的接口目录（`tags[0]`）：`@Tag(name)` → `@Api(tags)` 首值 →
+    /// 类 Javadoc 首行 → 类名。值里的 `/` 由 Apifox 解析成多级目录。
+    pub directory: String,
     pub package: String,
     pub file: String,
     /// 0 基行号，跳转时直接交给 host。
@@ -107,6 +111,7 @@ impl ManualApi {
             deprecated: false,
             ignored: false,
             class_name: MANUAL_CLASS.into(),
+            directory: MANUAL_CLASS.into(),
             package: MANUAL_CLASS.into(),
             file: String::new(),
             line: 0,
@@ -650,31 +655,52 @@ impl Src {
         Some((name, None, j))
     }
 
-    /// 从位置 i 往前找紧邻的 JavaDoc。
-    fn doc_before(&self, i: usize) -> String {
+    /// 从位置 i 往前找紧邻的 JavaDoc；中间的 `//` 注释跳过，保证 JavaDoc 优先。
+    fn javadoc_before(&self, i: usize) -> String {
         let mut k = i;
-        while k > 0 && self.c[k - 1].is_whitespace() {
-            k -= 1;
-        }
-        if k >= 2 && self.c[k - 1] == '/' && self.c[k - 2] == '*' {
-            // k 是 `*/` 之后的位置，往回找 `/**`。之前找的是 `*/`，
-            // 结果会跨到上一个注释，把中间的字段声明一起当成注释内容。
-            let end = k;
-            let mut start = None;
-            let mut j = end.saturating_sub(1);
-            while j >= 1 {
-                if self.c[j - 1] == '/' && self.c[j] == '*' && j + 1 < end && self.c[j + 1] == '*' {
-                    start = Some(j - 1);
-                    break;
+        loop {
+            while k > 0 && self.c[k - 1].is_whitespace() {
+                k -= 1;
+            }
+            if k < 2 {
+                return String::new();
+            }
+            if self.c[k - 1] == '/' && self.c[k - 2] == '*' {
+                // k 是 `*/` 之后的位置，往回找 `/**`。之前找的是 `*/`，
+                // 结果会跨到上一个注释，把中间的字段声明一起当成注释内容。
+                let end = k;
+                let mut j = end.saturating_sub(1);
+                while j >= 1 {
+                    if self.c[j - 1] == '/' && self.c[j] == '*' && j + 1 < end && self.c[j + 1] == '*'
+                    {
+                        let raw: String = self.c[j - 1..end].iter().collect();
+                        return clean_doc(&raw);
+                    }
+                    j -= 1;
                 }
-                j -= 1;
+                return String::new();
             }
-            if let Some(start) = start {
-                let raw: String = self.c[start..end].iter().collect();
-                return clean_doc(&raw);
+            let mut line_start = k;
+            while line_start > 0
+                && self.c[line_start - 1] != '\n'
+                && self.c[line_start - 1] != '\r'
+            {
+                line_start -= 1;
             }
+            let line: String = self.c[line_start..k].iter().collect();
+            if !line.trim_start().starts_with("//") {
+                return String::new();
+            }
+            k = line_start;
         }
-        // 兼容常见的 `// 中文注释`：紧贴在注解/方法前面的连续单行注释也当作说明。
+    }
+
+    /// 解析优先级：JavaDoc > `//` 注释。
+    fn doc_before(&self, i: usize) -> String {
+        let javadoc = self.javadoc_before(i);
+        if !javadoc.is_empty() {
+            return javadoc;
+        }
         self.line_comments_before(i)
     }
 
@@ -750,7 +776,7 @@ impl Src {
                         "data" | "sealed" | "value" | "annotation" | "inner" | "open" | "abstract"
                     )
                 {
-                    doc_anchor.get_or_insert(i);
+                    doc_anchor.get_or_insert_with(|| pending.first().map(|a| a.start).unwrap_or(i));
                     i = j;
                     continue;
                 }
@@ -871,7 +897,7 @@ impl Src {
                 }
                 // 修饰符不改变“后面跟着类型声明”的事实，继续往后看
                 if is_modifier(&w) {
-                    doc_anchor.get_or_insert(i);
+                    doc_anchor.get_or_insert_with(|| pending.first().map(|a| a.start).unwrap_or(i));
                     i = j;
                     continue;
                 }
@@ -947,9 +973,10 @@ impl Src {
                 .get(&a.name)
                 .is_some_and(|name| matches!(name.as_str(), "RestController" | "Controller"))
         });
-        // 类级忽略标记（`@ApiIgnore` / `@Hidden`）要作用到整个类的接口
-        let class_ignored = has_ignore_annotation(class_anns);
+        // 类级忽略标记（`@ApiIgnore` / `@Hidden`）或规则文件的 `ignore` 要作用到整个类的接口
+        let class_ignored = has_ignore_annotation(class_anns) || rule_ignored(class_anns, &class_doc);
         let class_mapped = mapped_annotations(class_anns, mappings);
+        let directory = api_directory(&class_mapped, &class_doc, class_name);
         let base_path = class_mapped
             .iter()
             .find(|a| a.name == "RequestMapping" || a.name == "Path")
@@ -970,6 +997,7 @@ impl Src {
                     })
             })
             .unwrap_or_default();
+        let base_path = with_class_prefix(base_path, class_anns, &class_doc);
 
         let mut i = body_start + 1;
         let mut pending: Vec<Ann> = Vec::new();
@@ -1133,17 +1161,14 @@ impl Src {
                     };
                     let mut params = self.params_text(p + 1, close);
                     apply_param_docs(&doc, &mut params);
-                    // Swagger 的 `@ApiOperation` 优先于 Javadoc 首行；
-                    // 两者都没有时保持方法名。
-                    let mut swagger_summary =
-                        annotation_value(&pending, "ApiOperation", &["value", "notes"]);
-                    if swagger_summary.is_empty() {
-                        swagger_summary = annotation_value(&pending, "Operation", &["summary"]);
-                    }
-                    let mut swagger_desc = annotation_value(&pending, "ApiOperation", &["notes"]);
-                    if swagger_desc.is_empty() {
-                        swagger_desc = annotation_value(&pending, "Operation", &["description"]);
-                    }
+                    // 解析优先级：Javadoc > `//` 注释 > 注解 > 方法名；
+                    // 注解认 `@ApiOperation` / `@Operation`，`.apifox-helper.properties`
+                    // 里的规则（如 api.name=@Operation#summary）优先于这套默认。
+                    let rule_summary =
+                        rule_named("api.name", &pending, &doc).filter(|v| !v.trim().is_empty());
+                    let rule_desc = rule_named("method.description", &pending, &doc)
+                        .or_else(|| rule_named("method.doc", &pending, &doc))
+                        .filter(|v| !v.trim().is_empty());
                     let (paths, path_ref) = mapping_paths(&mapped, &constants);
                     // 一个方法声明多个路径时，按官方插件的做法展开成多个接口，
                     // 第一个保留主路径，其余进入 alt_paths 供 UI 展示。
@@ -1166,7 +1191,8 @@ impl Src {
                     }
                     let primary = expanded.remove(0);
                     let deprecated = is_deprecated(&pending, &doc);
-                    let ignored = class_ignored || has_ignore_annotation(&pending);
+                    let ignored =
+                        class_ignored || has_ignore_annotation(&pending) || rule_ignored(&pending, &doc);
                     let api = Api {
                         name: method_name.clone(),
                         method: http,
@@ -1174,22 +1200,21 @@ impl Src {
                         alt_paths: expanded,
                         path_ref,
                         base_path: base_path.clone(),
-                        summary: if swagger_summary.is_empty() {
-                            doc_summary(&doc)
-                        } else {
-                            swagger_summary
-                        },
-                        description: if swagger_desc.is_empty() {
-                            doc_body(&doc)
-                        } else {
-                            swagger_desc
-                        },
+                        summary: rule_summary
+                            .or_else(|| Some(doc_summary(&doc)).filter(|v| !v.is_empty()))
+                            .or_else(|| annotation_summary(&pending))
+                            .unwrap_or_else(|| method_name.clone()),
+                        description: rule_desc
+                            .or_else(|| Some(doc_description(&doc)).filter(|v| !v.is_empty()))
+                            .or_else(|| annotation_description(&pending))
+                            .unwrap_or_default(),
                         params,
                         returns: return_type,
                         returns_doc: doc_tag(&doc, "return"),
                         deprecated,
                         ignored,
                         class_name: class_name.into(),
+                        directory: directory.clone(),
                         package: package.into(),
                         file: file.into(),
                         line,
@@ -1831,6 +1856,65 @@ fn named_value(args: &str, key: &str) -> Option<String> {
     annotation_strings(args, key).and_then(|items| items.into_iter().next())
 }
 
+/// 取注解属性的第一个非空字符串，兼容只写位置参数（默认属性 `value`）。
+fn annotation_first_string(ann: &Ann, key: &str) -> Option<String> {
+    let args = ann.args.as_deref()?;
+    if let Some(values) = annotation_strings(args, key) {
+        if let Some(value) = values.into_iter().find(|v| !v.trim().is_empty()) {
+            return Some(value.trim().to_string());
+        }
+    }
+    if key != "value" {
+        return None;
+    }
+    let first = split_top(args, ',').into_iter().next()?;
+    if named_arg(first.trim()).is_some() {
+        return None;
+    }
+    string_literals(first.trim())
+        .into_iter()
+        .find(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+}
+
+/// 方法注解里的接口名：`@ApiOperation(value)`，其次 `@Operation(summary)`。
+fn annotation_summary(anns: &[Ann]) -> Option<String> {
+    let find = |name: &str, key: &str| {
+        anns.iter()
+            .find(|a| a.name == name)
+            .and_then(|a| annotation_first_string(a, key))
+            .filter(|v| !v.is_empty())
+    };
+    find("ApiOperation", "value").or_else(|| find("Operation", "summary"))
+}
+
+/// 方法注解里的接口描述：`@ApiOperation(notes)`，其次 `@Operation(description)`。
+fn annotation_description(anns: &[Ann]) -> Option<String> {
+    let find = |name: &str, key: &str| {
+        anns.iter()
+            .find(|a| a.name == name)
+            .and_then(|a| annotation_first_string(a, key))
+            .filter(|v| !v.is_empty())
+    };
+    find("ApiOperation", "notes").or_else(|| find("Operation", "description"))
+}
+
+/// 类注解里的接口目录：`@Tag(name)`，其次 `@Api(tags)` 首值。
+fn annotation_directory(anns: &[Ann]) -> Option<String> {
+    let tag = anns
+        .iter()
+        .find(|a| a.name == "Tag")
+        .and_then(|a| annotation_first_string(a, "name"))
+        .filter(|v| !v.is_empty());
+    if tag.is_some() {
+        return tag;
+    }
+    anns.iter()
+        .find(|a| a.name == "Api")
+        .and_then(|a| annotation_first_string(a, "tags"))
+        .filter(|v| !v.is_empty())
+}
+
 /// `@ApiIgnore` / `@Hidden` / `@JsonIgnore` 表示不对外暴露。
 fn has_ignore_annotation(anns: &[Ann]) -> bool {
     anns.iter()
@@ -1845,13 +1929,21 @@ fn is_deprecated(anns: &[Ann], doc: &str) -> bool {
             .any(|l| l.trim_start().starts_with("@deprecated"))
 }
 
-/// Javadoc 正文：去掉标签行，保留多行说明。
-fn doc_body(doc: &str) -> String {
-    doc.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('@'))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// 官方默认描述：Javadoc 去掉标题首行后的剩余正文（标签行不算）。
+fn doc_description(doc: &str) -> String {
+    let mut skipped_title = false;
+    let mut lines = Vec::new();
+    for line in doc.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('@') {
+            continue;
+        }
+        if !skipped_title {
+            skipped_title = true;
+            continue;
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
 }
 
 /// 取 Javadoc 单个标签的说明，例如 `@return`、`@author`。
@@ -1865,23 +1957,167 @@ fn doc_tag(doc: &str, tag: &str) -> String {
         .to_string()
 }
 
-/// 取某个注解的字符串参数；`keys` 按优先级尝试。
-fn annotation_value(anns: &[Ann], annotation: &str, keys: &[&str]) -> String {
-    let Some(a) = anns.iter().find(|a| a.name == annotation) else {
-        return String::new();
-    };
-    let Some(args) = &a.args else {
-        return String::new();
-    };
-    for key in keys {
-        if let Some(v) = annotation_strings(args, key).and_then(|l| l.into_iter().next()) {
-            if !v.is_empty() {
-                return v;
+/// 官方 `.apifox-helper.properties` 规则文件（支持与文档解析相关的子集：
+/// `folder.name`、`api.name`、`method.description`（旧名 `method.doc`）、`ignore`、
+/// `class.prefix.path`）。规则值写法与官方一致：`#tag` 读 Javadoc 标签，
+/// `@注解#属性` 读注解值，其余按字面量；`groovy:` 脚本与带 `[filter]` 的规则尚未支持。
+#[derive(Clone, Debug, Default)]
+struct Rules {
+    entries: HashMap<String, String>,
+}
+
+impl Rules {
+    fn parse(text: &str) -> Rules {
+        let mut entries = HashMap::new();
+        let mut joined = String::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if joined.is_empty() && (line.starts_with('#') || line.starts_with('!')) {
+                continue;
             }
+            if let Some(head) = line.strip_suffix('\\') {
+                joined.push_str(head);
+                continue;
+            }
+            joined.push_str(line);
+            let entry = std::mem::take(&mut joined);
+            let Some((key, value)) = entry.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            // `key[filter]` 的条件写法暂不支持，跳过而不是误套到所有接口。
+            if key.is_empty() || key.contains('[') {
+                continue;
+            }
+            entries.insert(key.to_string(), value.trim().to_string());
         }
+        Rules { entries }
     }
-    // 位置参数：`@ApiOperation("说明")`
-    string_literals(args).into_iter().next().unwrap_or_default()
+
+    fn raw(&self, key: &str) -> Option<String> {
+        self.entries.get(key).cloned()
+    }
+}
+
+thread_local! {
+    static CURRENT_RULES: RefCell<Option<Rules>> = const { RefCell::new(None) };
+}
+
+/// 安装当前扫描使用的规则文件，Drop 时恢复上一层（嵌套调用/测试都靠它）。
+struct RulesGuard(Option<Rules>);
+
+impl RulesGuard {
+    fn install(rules: Rules) -> RulesGuard {
+        let previous = CURRENT_RULES.with(|cell| cell.borrow_mut().replace(rules));
+        RulesGuard(previous)
+    }
+}
+
+impl Drop for RulesGuard {
+    fn drop(&mut self) {
+        CURRENT_RULES.with(|cell| *cell.borrow_mut() = self.0.take());
+    }
+}
+
+fn current_rule(key: &str) -> Option<String> {
+    CURRENT_RULES.with(|cell| cell.borrow().as_ref().and_then(|rules| rules.raw(key)))
+}
+
+fn rule_named(key: &str, anns: &[Ann], doc: &str) -> Option<String> {
+    current_rule(key).and_then(|raw| eval_rule(&raw, anns, doc))
+}
+
+/// `ignore` 规则命中任意结果即忽略（`#ignore` 标签存在也算）。
+fn rule_ignored(anns: &[Ann], doc: &str) -> bool {
+    current_rule("ignore").is_some_and(|raw| eval_rule(&raw, anns, doc).is_some())
+}
+
+fn eval_rule(raw: &str, anns: &[Ann], doc: &str) -> Option<String> {
+    let value = raw.trim();
+    if value.is_empty() || value.starts_with("groovy:") {
+        return None;
+    }
+    if let Some(tag) = value.strip_prefix('#') {
+        let prefix = format!("@{}", tag.trim());
+        let found = doc.lines().map(str::trim).find(|line| {
+            line.strip_prefix(&prefix).is_some_and(|rest| {
+                rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace)
+            })
+        });
+        return found.map(|line| {
+            line.strip_prefix(&prefix)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        });
+    }
+    if let Some(annotation) = value.strip_prefix('@') {
+        let (name, attr) = match annotation.split_once('#') {
+            Some((name, attr)) => (name.trim(), Some(attr.trim())),
+            None => (annotation.trim(), None),
+        };
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let found = anns.iter().find(|a| a.name == short)?;
+        let Some(attr) = attr else {
+            return Some("true".to_string());
+        };
+        let args = found.args.as_deref().unwrap_or("");
+        let values = if let Some(values) = annotation_strings(args, attr) {
+            values
+        } else if attr == "value"
+            && !split_top(args, ',')
+                .iter()
+                .any(|part| named_arg(part.trim()).is_some())
+        {
+            string_literals(args)
+        } else {
+            Vec::new()
+        };
+        if values.is_empty() {
+            return None;
+        }
+        return Some(values.join(","));
+    }
+    Some(value.to_string())
+}
+
+fn load_rules(project: &Project) -> Rules {
+    let Ok(root) = project.root() else {
+        return Rules::default();
+    };
+    let path = format!("{}/.apifox-helper.properties", root.trim_end_matches('/'));
+    match project.read_file(&path) {
+        Ok(text) => Rules::parse(&text),
+        Err(_) => Rules::default(),
+    }
+}
+
+/// 官方 `class.prefix.path`：加到类级路径前，`${...}` 属性占位符暂不求值。
+fn with_class_prefix(base_path: String, anns: &[Ann], doc: &str) -> String {
+    match rule_named("class.prefix.path", anns, doc) {
+        Some(prefix) if !prefix.trim().is_empty() && !prefix.contains("${") => {
+            join_path(prefix.trim(), &base_path)
+        }
+        _ => base_path,
+    }
+}
+
+/// 接口目录（Apifox 的 `tags[0]`）：类 Javadoc 首行 > `//` 注释首行 >
+/// `@Tag(name)` / `@Api(tags)` > 类名；配置 `folder.name` 规则后覆盖默认。
+fn api_directory(anns: &[Ann], class_doc: &str, class_name: &str) -> String {
+    if let Some(tag) = rule_named("folder.name", anns, class_doc)
+        .filter(|v| !v.trim().is_empty())
+    {
+        return tag.trim().to_string();
+    }
+    let doc = doc_summary(class_doc);
+    if !doc.is_empty() {
+        return doc;
+    }
+    if let Some(title) = annotation_directory(anns) {
+        return title;
+    }
+    class_name.to_string()
 }
 
 /// 把 `@param name 说明` 填回参数描述，比只显示类型更接近官方插件的文档效果。
@@ -2654,6 +2890,7 @@ fn inherit_interface_apis(apis: &mut Vec<Api>, classes: &HashMap<String, ClassIn
 /// 扫描整个项目，返回接口和 DTO 字段表。
 pub fn scan_project(project: &Project, max_files: usize) -> Result<ScanOutcome, Error> {
     let task = host::begin_task("API Search: 扫描接口", true);
+    let _rules = RulesGuard::install(load_rules(project));
     task.report(0, None, Some("正在查找 Controller…"));
 
     let mut files: Vec<String> = Vec::new();
@@ -2740,6 +2977,7 @@ fn finish_scan(
 /// 所以请求体/响应体字段和常量路径都不会因为只扫单文件而丢。
 pub fn scan_file(project: &Project, file: &str) -> Result<ScanOutcome, Error> {
     let task = host::begin_task("API Search: 扫描当前文件", true);
+    let _rules = RulesGuard::install(load_rules(project));
     let files = vec![file.to_string()];
     let text = project.read_file(file).unwrap_or_default();
     let refs = mapping_refs(&text);
@@ -3112,6 +3350,11 @@ fn expand_type(
 mod tests {
     use super::*;
 
+    fn scan_text_with_host(file: &str, text: &str) -> (Vec<Api>, Vec<ClassInfo>) {
+        let _host = openidea_plugin::mock::MockHost::install();
+        scan_text(file, text)
+    }
+
     #[test]
     fn mapping_refs_collects_constant_paths_only() {
         let text = r#"
@@ -3143,5 +3386,312 @@ class UserController {
         assert!(constant_refs_in("\"/user\"").is_empty());
         assert_eq!(constant_refs_in("ApiPaths.USER"), vec!["ApiPaths.USER"]);
         assert!(constant_refs_in("RequestMethod.GET").is_empty());
+    }
+
+    #[test]
+    fn directory_defaults_to_class_doc_even_with_tag_and_api_annotations() {
+        let text = r#"
+package com.acme;
+/** 用户控制器 */
+@RestController
+@Api(tags = "来自 Api")
+@Tag(name = "用户/账号")
+@RequestMapping("/api")
+class UserController {
+    @GetMapping("/list")
+    List<String> list() { return null; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis.len(), 1);
+        assert_eq!(apis[0].directory, "用户控制器");
+    }
+
+    #[test]
+    fn directory_defaults_to_class_doc_then_class_name() {
+        let swagger = r#"
+package com.acme;
+/** 用户控制器 */
+@RestController
+@Api(tags = {"用户管理", "内部接口"})
+class ApiTagController {
+    @GetMapping("/a")
+    String a() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/ApiTagController.java", swagger);
+        assert_eq!(apis[0].directory, "用户控制器");
+
+        let doc = r#"
+package com.acme;
+/** 订单控制器 */
+@RestController
+class DocController {
+    @GetMapping("/b")
+    String b() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/DocController.java", doc);
+        assert_eq!(apis[0].directory, "订单控制器");
+
+        let plain = r#"
+package com.acme;
+@RestController
+class PlainController {
+    @GetMapping("/c")
+    String c() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/PlainController.java", plain);
+        assert_eq!(apis[0].directory, "PlainController");
+
+        let annotated = r#"
+package com.acme;
+@RestController
+@Api(tags = {"用户管理", "内部接口"})
+class SwaggerController {
+    @GetMapping("/d")
+    String d() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/SwaggerController.java", annotated);
+        assert_eq!(apis[0].directory, "用户管理");
+
+        let tagged = r#"
+package com.acme;
+@RestController
+@Tag(name = "标签目录")
+@Api(tags = "Swagger 目录")
+class TagController {
+    @GetMapping("/e")
+    String e() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/TagController.java", tagged);
+        assert_eq!(apis[0].directory, "标签目录");
+    }
+
+    #[test]
+    fn javadoc_keeps_title_and_annotation_fills_the_description() {
+        let text = r#"
+package com.acme;
+@RestController
+class UserController {
+    /** 查询用户 */
+    @Operation(description = "只说明了详情")
+    @GetMapping("/u")
+    String get() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis[0].summary, "查询用户");
+        assert_eq!(apis[0].description, "只说明了详情");
+    }
+
+    #[test]
+    fn swagger_annotations_apply_when_rules_ask_for_them() {
+        let positional = r#"
+package com.acme;
+@RestController
+@Api(tags = "用户管理")
+class UserController {
+    /** 旧注释 */
+    @ApiOperation("新增用户")
+    @PostMapping("/u")
+    String add() { return ""; }
+}
+"#;
+        let _guard = RulesGuard::install(Rules::parse(
+            "folder.name=@Api#tags\napi.name=@ApiOperation#value\nmethod.description=@ApiOperation#notes\n",
+        ));
+        let (apis, _) = scan_text_with_host("/p/UserController.java", positional);
+        assert_eq!(apis[0].summary, "新增用户");
+        // notes 为空时回退到官方默认描述：Javadoc 去掉标题首行后的剩余正文，这里没有剩余行。
+        assert_eq!(apis[0].description, "");
+        assert_eq!(apis[0].directory, "用户管理");
+
+        let named = r#"
+package com.acme;
+@RestController
+class UserController {
+    /** 旧注释 */
+    @ApiOperation(value = "删除用户", notes = "逻辑删除")
+    @DeleteMapping("/u")
+    void remove() {}
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/UserController.java", named);
+        assert_eq!(apis[0].summary, "删除用户");
+        assert_eq!(apis[0].description, "逻辑删除");
+    }
+
+    #[test]
+    fn javadoc_wins_over_line_comment_and_annotations() {
+        let text = r#"
+package com.acme;
+/**
+ * 用户控制器
+ * 类注释的剩余说明
+ */
+@RestController
+@Tag(name = "来自 Tag")
+class UserController {
+    /**
+ * 查询用户
+ * 返回用户信息
+ */
+// 行注释在 JavaDoc 下面时不该赢
+    @Operation(summary = "来自 Operation", description = "来自 Operation 的描述")
+    @GetMapping("/u")
+    String get() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis[0].directory, "用户控制器");
+        assert_eq!(apis[0].summary, "查询用户");
+        assert_eq!(apis[0].description, "返回用户信息");
+    }
+
+    #[test]
+    fn line_comment_beats_annotations_but_loses_to_javadoc() {
+        let text = r#"
+package com.acme;
+// 订单目录
+@RestController
+@Tag(name = "来自 Tag")
+class OrderController {
+    // 查询订单
+    // 按下单时间倒序
+    @Operation(summary = "来自 Operation", description = "来自 Operation 的描述")
+    @GetMapping("/orders")
+    String list() { return ""; }
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/OrderController.java", text);
+        assert_eq!(apis[0].directory, "订单目录");
+        assert_eq!(apis[0].summary, "查询订单");
+        assert_eq!(apis[0].description, "按下单时间倒序");
+    }
+
+    #[test]
+    fn annotations_apply_when_comments_are_missing() {
+        let text = r#"
+package com.acme;
+@RestController
+@Tag(name = "用户目录")
+class UserController {
+    @Operation(summary = "查询用户", description = "按 ID 查用户")
+    @GetMapping("/u/{id}")
+    String get() { return ""; }
+
+    @ApiOperation("创建用户")
+    @PostMapping("/u")
+    String create() { return ""; }
+
+    @DeleteMapping("/u")
+    void remove() {}
+}
+"#;
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis[0].directory, "用户目录");
+        assert_eq!(apis[0].method, "GET");
+        assert_eq!(apis[0].summary, "查询用户");
+        assert_eq!(apis[0].description, "按 ID 查用户");
+        let post = apis.iter().find(|a| a.method == "POST").unwrap();
+        assert_eq!(post.summary, "创建用户");
+        assert_eq!(post.description, "");
+        let delete = apis.iter().find(|a| a.method == "DELETE").unwrap();
+        assert_eq!(delete.summary, "remove");
+        assert_eq!(delete.description, "");
+    }
+
+    #[test]
+    fn rules_file_parses_basic_entries_and_continuations() {
+        let rules = Rules::parse(
+            "# comment\n\nfolder.name = #folder\napi.name=@Operation#summary\n\
+             method.description=@Operation\\\n#description\nignore[@Deprecated]=true\n",
+        );
+        assert_eq!(rules.raw("folder.name").as_deref(), Some("#folder"));
+        assert_eq!(
+            rules.raw("api.name").as_deref(),
+            Some("@Operation#summary")
+        );
+        assert_eq!(
+            rules.raw("method.description").as_deref(),
+            Some("@Operation#description")
+        );
+        assert_eq!(rules.raw("ignore[@Deprecated]"), None);
+    }
+
+    #[test]
+    fn rules_override_folder_name_from_javadoc_tag() {
+        let text = r#"
+package com.acme;
+/**
+ * 默认目录
+ * @folder 订单/售后
+ */
+@RestController
+class UserController {
+    /**
+     * 默认名称
+     * @api.name 查询用户详情
+     */
+    @GetMapping("/users/{id}")
+    UserVO get() { return null; }
+}
+"#;
+        let _guard =
+            RulesGuard::install(Rules::parse("folder.name=#folder\napi.name=#api.name\n"));
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis[0].directory, "订单/售后");
+        assert_eq!(apis[0].display_name(), "查询用户详情");
+    }
+
+    #[test]
+    fn rules_override_names_from_annotations() {
+        let text = r#"
+package com.acme;
+@RestController
+@Tag(name = "用户/账号")
+class UserController {
+    /** 旧注释 */
+    @Operation(summary = "查询用户详情", description = "只说明了详情")
+    @GetMapping("/users/{id}")
+    UserVO get() { return null; }
+}
+"#;
+        let _guard = RulesGuard::install(Rules::parse(
+            "folder.name=@Tag#name\napi.name=@Operation#summary\nmethod.description=@Operation#description\n",
+        ));
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis[0].directory, "用户/账号");
+        assert_eq!(apis[0].summary, "查询用户详情");
+        assert_eq!(apis[0].description, "只说明了详情");
+    }
+
+    #[test]
+    fn rules_support_ignore_and_class_prefix_path() {
+        let text = r#"
+package com.acme;
+@RestController
+class UserController {
+    /** @ignore */
+    @GetMapping("/hidden")
+    void hidden() {}
+    @GetMapping("/visible")
+    void visible() {}
+}
+"#;
+        let _guard = RulesGuard::install(Rules::parse(
+            "ignore=#ignore\nclass.prefix.path=/context\n",
+        ));
+        let (apis, _) = scan_text_with_host("/p/UserController.java", text);
+        assert_eq!(apis.len(), 2);
+        let hidden = apis.iter().find(|a| a.path.ends_with("/hidden")).unwrap();
+        let visible = apis.iter().find(|a| a.path.ends_with("/visible")).unwrap();
+        assert!(hidden.ignored);
+        assert!(!visible.ignored);
+        assert_eq!(visible.path, "/context/visible");
     }
 }

@@ -2,7 +2,7 @@
 
 参照 [Apifox Helper 官方插件](https://plugins.jetbrains.com/plugin/21338-apifox-helper)（JetBrains 商店）做的 OpenIDEA 插件：扫描 Spring Controller 接口（含参数与请求/响应 DTO 模型），勾选后一键推送到 Apifox 项目。
 
-包：`suhaoran.apifox-helper-1.0.0.oiplugin` ｜ 插件 id：`suhaoran.apifox-helper` ｜ API：`^1.25`
+包：`suhaoran.apifox-helper-1.0.1.oiplugin` ｜ 插件 id：`suhaoran.apifox-helper` ｜ API：`^1.25`
 
 ## 功能
 
@@ -45,6 +45,22 @@
 
 - **Apifox Helper: 选择 Apifox 项目**：打开「选择 Apifox 项目」弹窗，顶部显示当前 IDE 项目已选的 Apifox 项目（名字旁的 **×** 可清除），下方按团队列出项目供选择 / 更换；选过的项目按当前 IDE 项目根路径保存在插件本地，只对当前项目生效
 - **Apifox Helper: 测试访问令牌**：用当前设置验证令牌，显示可见的团队 / 项目数
+
+## 解析规则
+
+- 默认解析优先级：**Javadoc** > **`//` 注释** > **注解** > **类名 / 方法名**
+  - 接口目录（`@Tag` 等）：类 Javadoc 首行 → `//` 注释首行 → `@Tag(name)` → `@Api(tags)` 首值 → 类名
+  - 接口名称：方法 Javadoc 首行 → `//` 注释首行 → `@ApiOperation(value)` / `@Operation(summary)` → 方法名
+  - 接口描述：注释去掉首行后的剩余正文 → `@ApiOperation(notes)` / `@Operation(description)`
+  - `@ApiIgnore` / `@Hidden` 的接口不上传
+- 可在项目根目录放 `.apifox-helper.properties`（与官方 Apifox Helper 同名同格式）覆盖默认解析。支持这些键，写法与官方一致：
+  - `folder.name`：接口目录，例如 `folder.name=@Tag#name` 或 `folder.name=#folder`
+  - `api.name`：接口名称，例如 `api.name=@Operation#summary` 或 `api.name=#api.name`
+  - `method.description`（旧名 `method.doc`）：接口描述
+  - `ignore`：命中则忽略该接口，例如 `ignore=#ignore`（Javadoc 写 `@ignore`），也支持 `ignore=@Deprecated` 这种按注解是否存在的写法
+  - `class.prefix.path`：类级统一路径前缀，例如 `class.prefix.path=/context`
+  - 规则值：`#tag` 读 Javadoc 标签（标签后的文字），`@注解#属性` 读注解属性值，`@注解` 判断注解存在，其余按字面量；支持 `\` 续行
+- 尚未支持官方配置里的 `groovy:` 脚本、`key[filter]` 条件规则、`api.tags`、`properties.additional` / RemoteConfig 和模块级配置文件
 
 ## 注意事项
 

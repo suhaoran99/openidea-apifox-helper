@@ -95,7 +95,7 @@ fn operation(
     }
 
     let mut op = serde_json::json!({
-        "tags": [api.class_name],
+        "tags": [api.directory],
         "summary": api.display_name(),
         "operationId": unique_operation_id(api, used),
         "parameters": parameters,
@@ -135,13 +135,11 @@ fn request_body(api: &Api, exporter: &mut SchemaExporter) -> Option<serde_json::
     if let Some(body) = api.params.iter().find(|p| p.kind == ParamKind::Body) {
         // @RequestBody 缺省必填，扫描器没标 required 时也按必填导出。
         let required = body.required || true;
-        let mut content = serde_json::json!({
+        // 不填 example：Apifox 导入创建的用例请求体保持为空，
+        // 由使用者在用例里自己填参数值。
+        let content = serde_json::json!({
             "application/json": { "schema": exporter.schema_for(&body.ty) }
         });
-        if !body.description.is_empty() {
-            content["application/json"]["example"] =
-                serde_json::Value::String(body.description.clone());
-        }
         return Some(serde_json::json!({
             "required": required,
             "content": content,
@@ -455,6 +453,33 @@ public class UploadController {
             body["content"]["multipart/form-data"]["schema"]["properties"]["file"]["format"],
             "binary"
         );
+    }
+
+    #[test]
+    fn tags_and_summary_follow_javadoc_by_default() {
+        let spec = spec_from(
+            r#"
+package com.acme;
+/** 用户控制器 */
+@RestController
+@Tag(name = "用户/账号")
+@RequestMapping("/api/user")
+public class UserController {
+    /** 旧注释 */
+    @Operation(summary = "查询用户详情")
+    @GetMapping("/{id}")
+    public Result<UserVO> get(@PathVariable Long id) { return null; }
+}
+"#,
+            "package com.acme; public class UserVO { private String name; }",
+        );
+        let doc = build(&spec, None);
+        let get = &doc["paths"]["/api/user/{id}"]["get"];
+        // 解析优先级：Javadoc 首行赢过 @Tag / @Operation。
+        assert_eq!(get["tags"], serde_json::json!(["用户控制器"]));
+        assert_eq!(get["summary"], "旧注释");
+        assert_eq!(get["operationId"], "get");
+        assert!(doc["components"]["schemas"].get("UserVO").is_some());
     }
 
     // 静态断言：ClassInfo 仍可被外部直接引用，避免未来重构破坏公共 API。
